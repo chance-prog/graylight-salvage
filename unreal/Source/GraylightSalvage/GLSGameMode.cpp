@@ -78,7 +78,7 @@ void AGLSGameMode::Tick(float Dt)
 		// Slow fly-over of the zone behind the menus, as in the browser.
 		const float T = Clock;
 		MenuCam->SetActorLocationAndRotation(
-			ToWorld(1300.f + 820.f * FMath::Sin(T * .05f), 1000.f + 600.f * FMath::Sin(T * .037f), 330.f * S),
+			ToWorld(WW / 2 + WW * .32f * FMath::Sin(T * .05f), WH / 2 + WH * .3f * FMath::Sin(T * .037f), 420.f * S),
 			FRotator(-26.f, FMath::RadiansToDegrees(T * .06f), 0.f));
 		return;
 	}
@@ -271,10 +271,10 @@ void AGLSGameMode::Deploy()
 		}
 	}
 
-	// 8 scavengers out in the open, 4 in buildings, 1 elite in a big building, all away from the spawn.
-	TArray<FVector2D> Far = LevelBuilder->EnemySpots.FilterByPredicate([&](const FVector2D& E) { return FVector2D::Distance(E, Sp) > 800.f; });
-	TArray<FVector2D> Outside, Inside;
-	for (int32 i = 0; i < Far.Num(); ++i) (i < 9 ? Inside : Outside).Add(Far[i]);
+	// 10 enemies out in the open, 6 in buildings, 1 elite in the HQ or a hangar, all away from the spawn.
+	auto FarFrom = [&](const TArray<FVector2D>& L) { return L.FilterByPredicate([&](const FVector2D& E) { return FVector2D::Distance(E, Sp) > 800.f; }); };
+	TArray<FVector2D> Outside = FarFrom(LevelBuilder->OutsideSpots);
+	TArray<FVector2D> Inside = FarFrom(LevelBuilder->InsideSpots);
 	ShuffleArray(Outside);
 	ShuffleArray(Inside);
 	auto SpawnEnemy = [&](const FVector2D& At, bool bElite)
@@ -284,13 +284,9 @@ void AGLSGameMode::Deploy()
 		E->Setup(bElite);
 		Enemies.Add(E);
 	};
-	for (int32 i = 0; i < FMath::Min(8, Outside.Num()); ++i) SpawnEnemy(Outside[i], false);
-	for (int32 i = 0; i < FMath::Min(4, Inside.Num()); ++i) SpawnEnemy(Inside[i], false);
-	TArray<FVector2D> EliteSpots;
-	for (int32 Idx : {2, 4})
-	{
-		if (LevelBuilder->EnemySpots.IsValidIndex(Idx) && FVector2D::Distance(LevelBuilder->EnemySpots[Idx], Sp) > 800.f) EliteSpots.Add(LevelBuilder->EnemySpots[Idx]);
-	}
+	for (int32 i = 0; i < FMath::Min(10, Outside.Num()); ++i) SpawnEnemy(Outside[i], false);
+	for (int32 i = 0; i < FMath::Min(6, Inside.Num()); ++i) SpawnEnemy(Inside[i], false);
+	TArray<FVector2D> EliteSpots = FarFrom(LevelBuilder->EliteSpots);
 	if (EliteSpots.Num()) SpawnEnemy(EliteSpots[FMath::RandRange(0, EliteSpots.Num() - 1)], true);
 
 	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(WH / 2 - Sp.Y, WW / 2 - Sp.X));

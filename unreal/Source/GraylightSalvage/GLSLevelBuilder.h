@@ -8,8 +8,16 @@
 struct FGLSRect
 {
 	float X = 0, Y = 0, W = 0, H = 0, Ht = 0;
+	/** Walls: 0 building, 1 hangar. Cover: see EGLSCover. */
 	int32 Kind = 0;
+	bool bWall = false;
 };
+
+/** Cover kinds, each with its own mesh list in UGLSArtSettings. */
+namespace EGLSCover
+{
+	enum Type { Barrier = 0, Crates = 1, Container = 2, Sandbag = 3, Vehicle = 4, Tent = 5, Tower = 6, Hesco = 7, Count = 8 };
+}
 
 struct FGLSSpot
 {
@@ -38,7 +46,7 @@ public:
 
 	void Build();
 
-	/** Same test as the browser's clear(): inside the map and at least M away from every solid. */
+	/** Inside the map and at least M away from every solid. */
 	bool IsClear(float X, float Y, float M) const;
 
 	TArray<FGLSRect> Solid;
@@ -46,7 +54,10 @@ public:
 	TArray<FGLSRect> Cover;
 	TArray<FGLSRect> Roads;
 	TArray<FGLSSpot> LootSpots;
-	TArray<FVector2D> EnemySpots;
+	TArray<FVector2D> EnemySpots;   // all patrol homes (inside + outside)
+	TArray<FVector2D> InsideSpots;  // inside buildings
+	TArray<FVector2D> OutsideSpots; // open ground
+	TArray<FVector2D> EliteSpots;   // where the elite can start
 	TArray<FVector2D> Spawns;
 	TArray<FGLSExtractDef> ExtractDefs;
 
@@ -56,5 +67,5 @@ private:
 	void BuildLighting();
 
 	uint32 Seed = 0;
-	float Rand(); // mulberry32, identical to the browser so the layout matches
+	float Rand(); // mulberry32 (the browser game's RNG), seeded so the layout is the same every raid
 };

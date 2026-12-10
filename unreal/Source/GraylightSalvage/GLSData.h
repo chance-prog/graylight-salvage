@@ -12,8 +12,8 @@ class USceneComponent;
 namespace GLS
 {
 	constexpr float S = 2.5f;              // plan px -> Unreal cm
-	constexpr float WW = 2600.f;           // map width (plan px)
-	constexpr float WH = 2000.f;           // map height (plan px)
+	constexpr float WW = 4800.f;           // map width (plan px): 120 m
+	constexpr float WH = 3600.f;           // map height (plan px): 90 m
 	constexpr float WallT = 14.f;          // wall thickness
 	constexpr float DoorW = 78.f;          // door gap
 	constexpr float WallH = 110.f;         // wall height

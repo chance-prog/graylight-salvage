@@ -31,6 +31,13 @@ public:
 	UPROPERTY(config) TArray<FString> CoverCrates;
 	UPROPERTY(config) TArray<FString> CoverContainer;
 	UPROPERTY(config) TArray<FString> CoverSandbag;
+	UPROPERTY(config) TArray<FString> CoverVehicle;
+	UPROPERTY(config) TArray<FString> CoverTent;
+	UPROPERTY(config) TArray<FString> CoverTower;
+	UPROPERTY(config) TArray<FString> CoverHesco;
+
+	/** Hangar wall pieces (falls back to Walls). */
+	UPROPERTY(config) TArray<FString> HangarWalls;
 
 	/** Loot containers. A "Top" piece shares its base's transform (lids authored in place). */
 	UPROPERTY(config) FString Crate;
