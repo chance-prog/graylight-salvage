@@ -1,0 +1,300 @@
+#include "GLSEnemy.h"
+
+#include "Components/CapsuleComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "DrawDebugHelpers.h"
+#include "Engine/World.h"
+#include "GLSCharacter.h"
+#include "GLSData.h"
+#include "GLSGameMode.h"
+#include "GLSLevelBuilder.h"
+
+using namespace GLS;
+
+static constexpr float HalfHeight = 90.f;
+
+AGLSEnemy::AGLSEnemy()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	AutoPossessAI = EAutoPossessAI::Disabled;
+
+	Capsule = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Capsule"));
+	Capsule->InitCapsuleSize(35.f, HalfHeight);
+	Capsule->SetCollisionProfileName(TEXT("Pawn"));
+	Capsule->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	Capsule->SetMobility(EComponentMobility::Movable);
+	SetRootComponent(Capsule);
+
+	Body = CreateDefaultSubobject<USceneComponent>(TEXT("Body"));
+	Body->SetupAttachment(Capsule);
+	Body->SetRelativeLocation(FVector(0, 0, -HalfHeight));
+}
+
+AGLSGameMode* AGLSEnemy::GM() const
+{
+	return GetWorld() ? Cast<AGLSGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+}
+
+FVector2D AGLSEnemy::PlanPos() const
+{
+	return ToPlan(GetActorLocation());
+}
+
+void AGLSEnemy::Setup(bool bInElite)
+{
+	bElite = bInElite;
+	static const FName Pool[] = {TEXT("smg"), TEXT("smg"), TEXT("pistol"), TEXT("rifle")};
+	GunId = bElite ? FName(TEXT("dmr")) : Pool[FMath::RandRange(0, 3)];
+	MaxHp = Hp = bElite ? 170.f : FMath::RoundToFloat(FMath::FRandRange(70.f, 100.f));
+	Mag = Gun(GunId)->Mag;
+	Home = PlanPos();
+	Angle = FMath::FRand() * 2.f * PI;
+	Wait = FMath::FRand() * 3.f;
+	SetActorRotation(FRotator(0, FMath::RadiansToDegrees(Angle), 0));
+
+	// Placeholder body: legs, torso, vest, head, helmet, arms and gun, built from cubes and spheres.
+	const FLinearColor Cloth = bElite ? FLinearColor(0.045f, 0.05f, 0.06f) : FLinearColor(0.19f, 0.065f, 0.045f);
+	const FLinearColor Vest = bElite ? FLinearColor(0.012f, 0.014f, 0.016f) : FLinearColor(0.04f, 0.025f, 0.018f);
+	const FLinearColor Helm = bElite ? FLinearColor(0.008f, 0.009f, 0.011f) : FLinearColor(0.1f, 0.04f, 0.03f);
+	const FLinearColor Band(1.f, 0.1f, 0.045f);
+	const FLinearColor Skin(0.43f, 0.25f, 0.16f);
+	const float K = 3.f; // browser model units -> cm (browser man is 60 tall, ours is 180)
+	auto P = [&](UStaticMesh* M, float SX, float SY, float SZ, float X, float Y, float Z, const FLinearColor& C)
+	{
+		// Browser models face +X with height on Y; here height is Z.
+		AddPart(this, Body, M, FVector(X * K, Y * K, Z * K), FVector(SX * K, SY * K, SZ * K), C);
+	};
+	P(CubeMesh(), 9, 7, 26, 0, -5, 13, FLinearColor(0.025f, 0.025f, 0.02f));
+	P(CubeMesh(), 9, 7, 26, 0, 5, 13, FLinearColor(0.025f, 0.025f, 0.02f));
+	P(CubeMesh(), 12, 22, 22, 0, 0, 37, Cloth);
+	P(CubeMesh(), 14, 19, 16, 0, 0, 38, Vest);
+	P(SphereMesh(), 14, 14, 14, 1, 0, 52, Skin);   // browser spheres are radius-scaled
+	P(SphereMesh(), 16, 16, 12, 0, 0, 55, Helm);
+	P(CubeMesh(), 15, 15, 2.5f, 0, 0, 54, Band);
+	P(CubeMesh(), 16, 5, 5, 7, 8, 41, Cloth);
+	const float GL = Gun(GunId)->Length;
+	P(CubeMesh(), GL + 10, 3, 4, (GL + 10) / 2 + 6, 5, 42, FLinearColor(0.008f, 0.008f, 0.008f));
+}
+
+bool AGLSEnemy::IsHeadshot(const FVector& ImpactPoint) const
+{
+	// Browser: hit height above 48 of a 61-tall man counts as a head hit.
+	return ImpactPoint.Z > GetActorLocation().Z - HalfHeight + 48.f * 3.f;
+}
+
+bool AGLSEnemy::TakeHit(float Damage, const FVector& FromWorld)
+{
+	if (IsDead()) return false;
+	Hp -= Damage;
+	if (State != EGLSEnemyState::Fight)
+	{
+		State = EGLSEnemyState::Hunt;
+		LastKnown = ToPlan(FromWorld);
+		Lost = 0.f;
+	}
+	React = FMath::Max(React, .3f);
+	if (Hp <= 0.f)
+	{
+		Hp = 0.f;
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		if (AGLSGameMode* G = GM()) G->OnEnemyKilled(this);
+		return true;
+	}
+	return false;
+}
+
+void AGLSEnemy::Alert(const FVector2D& NearPlan)
+{
+	if (IsDead() || State != EGLSEnemyState::Patrol) return;
+	State = EGLSEnemyState::Hunt;
+	LastKnown = NearPlan + FVector2D(FMath::FRandRange(-60.f, 60.f), FMath::FRandRange(-60.f, 60.f));
+	Lost = 0.f;
+}
+
+void AGLSEnemy::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	if (IsDead())
+	{
+		if (Fall < 1.f)
+		{
+			Fall = FMath::Min(1.f, Fall + Dt * 3.5f);
+			Body->SetRelativeRotation(FRotator(0, 0, Fall * 90.f));
+		}
+		return;
+	}
+	AGLSGameMode* G = GM();
+	if (G && G->IsRaidLive())
+	{
+		Think(Dt);
+	}
+}
+
+void AGLSEnemy::Think(float Dt)
+{
+	AGLSGameMode* G = GM();
+	AGLSCharacter* Player = G ? G->GetRaider() : nullptr;
+	if (!Player) return;
+
+	const FVector2D Me = PlanPos();
+	const FVector2D PP = ToPlan(Player->GetActorLocation());
+	const FVector2D Delta = PP - Me;
+	const float D = FMath::Max(Delta.Size(), 0.001f);
+
+	bool bVis = false;
+	if (D < 780.f)
+	{
+		FHitResult Hit;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(GLSEnemyLOS), false, this);
+		const FVector Eye = GetActorLocation() + FVector(0, 0, 60.f);
+		const FVector To = Player->GetActorLocation() + FVector(0, 0, 50.f);
+		bVis = !GetWorld()->LineTraceSingleByChannel(Hit, Eye, To, ECC_Visibility, Q) || Hit.GetActor() == Player;
+	}
+	const float ToPlayer = FMath::Atan2(Delta.Y, Delta.X);
+	const bool bSee = bVis && D < (bElite ? 900.f : 650.f) &&
+		(State != EGLSEnemyState::Patrol || FMath::Abs(AngDiff(ToPlayer, Angle)) < 1.2f || D < 170.f);
+
+	Cool -= Dt;
+	T -= Dt;
+	FVector2D Mv(0, 0);
+	float Spd = 70.f;
+
+	if (bSee)
+	{
+		if (State != EGLSEnemyState::Fight) { State = EGLSEnemyState::Fight; React = FMath::Min(React, .2f); }
+		LastKnown = PP;
+		Lost = 0.f;
+		React += Dt;
+		Angle = Turn(Angle, ToPlayer, 5.f * Dt);
+		if (T <= 0.f) { T = .8f + FMath::FRand() * 1.4f; StrafeDir = FMath::FRand() < .5f ? -1.f : 1.f; }
+		const FVector2D U = Delta / D;
+		if (D > (bElite ? 650.f : 420.f)) Mv = U;
+		else if (D < 190.f) Mv = -U;
+		else Mv = FVector2D(-U.Y * StrafeDir * .8f, U.X * StrafeDir * .8f);
+		Spd = bElite ? 70.f : 110.f;
+
+		const FGunDef* GD = Gun(GunId);
+		if (React > (bElite ? 1.f : .7f) && Cool <= 0.f && FMath::Abs(AngDiff(ToPlayer, Angle)) < .25f)
+		{
+			if (Mag > 0)
+			{
+				FireAtPlayer();
+				--Mag;
+				Cool = 1.f / GD->Rate * (GD->bAuto ? 1.6f : 2.f);
+				if (--Burst <= 0)
+				{
+					Cool += .8f + FMath::FRand() * .8f;
+					Burst = GD->bAuto ? 3 + FMath::RandRange(0, 2) : 1;
+				}
+			}
+			else
+			{
+				Mag = GD->Mag;
+				Cool = GD->Reload + .4f;
+			}
+		}
+	}
+	else if (State != EGLSEnemyState::Patrol)
+	{
+		State = EGLSEnemyState::Hunt;
+		React = FMath::Max(0.f, React - Dt * .5f);
+		const FVector2D H = LastKnown - Me;
+		const float HD = H.Size();
+		if (HD > 30.f)
+		{
+			Mv = H / HD;
+			Angle = Turn(Angle, FMath::Atan2(H.Y, H.X), 4.f * Dt);
+		}
+		else
+		{
+			Lost += Dt;
+			Angle += Dt * 1.6f;
+			if (Lost > 4.f) { State = EGLSEnemyState::Patrol; bHasTarget = false; }
+		}
+		Spd = 120.f;
+	}
+	else
+	{
+		if (!bHasTarget || T <= 0.f || FVector2D::Distance(Target, Me) < 20.f)
+		{
+			Target = Home;
+			bHasTarget = true;
+			const AGLSLevelBuilder* L = G->GetLevelBuilder();
+			for (int32 i = 0; i < 8; ++i)
+			{
+				const FVector2D Try = Home + FVector2D(FMath::FRandRange(-360.f, 360.f), FMath::FRandRange(-360.f, 360.f));
+				if (L && L->IsClear(Try.X, Try.Y, 22.f)) { Target = Try; break; }
+			}
+			T = 4.f + FMath::FRand() * 5.f;
+			Wait = FMath::FRand() * 2.5f;
+		}
+		if (Wait > 0.f)
+		{
+			Wait -= Dt;
+		}
+		else
+		{
+			const FVector2D H = Target - Me;
+			const float HD = FMath::Max(H.Size(), 1.f);
+			Mv = H / HD;
+			Angle = Turn(Angle, FMath::Atan2(H.Y, H.X), 3.f * Dt);
+		}
+	}
+
+	Move(Mv, Spd, Dt);
+	SetActorRotation(FRotator(0, FMath::RadiansToDegrees(Angle), 0));
+}
+
+void AGLSEnemy::Move(const FVector2D& Dir, float SpeedPlan, float Dt)
+{
+	const float Want = SpeedPlan * Dt * Dir.Size();
+	if (Want <= 0.f) { Stuck = FMath::Max(0.f, Stuck - Dt); return; }
+
+	const FVector Start = GetActorLocation();
+	const FVector Step(Dir.X * SpeedPlan * S * Dt, Dir.Y * SpeedPlan * S * Dt, 0.f);
+	FHitResult Hit;
+	AddActorWorldOffset(Step, true, &Hit);
+	if (Hit.bBlockingHit)
+	{
+		// Slide along whatever we bumped into, like the browser's circle-vs-box push out.
+		FVector Rest = FVector::VectorPlaneProject(Step * (1.f - Hit.Time), Hit.Normal);
+		Rest.Z = 0.f;
+		AddActorWorldOffset(Rest, true);
+	}
+	const float Moved = FVector::Dist2D(Start, GetActorLocation()) / S;
+	if (Moved < Want * .3f) Stuck += Dt; else Stuck = FMath::Max(0.f, Stuck - Dt);
+	if (Stuck > .7f)
+	{
+		Stuck = 0.f;
+		if (State == EGLSEnemyState::Fight) StrafeDir *= -1.f;
+		else { State = EGLSEnemyState::Patrol; bHasTarget = false; }
+	}
+}
+
+void AGLSEnemy::FireAtPlayer()
+{
+	AGLSGameMode* G = GM();
+	AGLSCharacter* Player = G ? G->GetRaider() : nullptr;
+	if (!Player) return;
+	const FGunDef* GD = Gun(GunId);
+
+	const float Spread = GD->Spread * 1.5f + .05f + (Player->IsMoving() ? .035f : 0.f);
+	const float Yaw = Angle + FMath::FRandRange(-1.f, 1.f) * Spread;
+	const FVector Eye = GetActorLocation() + FVector(0, 0, 60.f);
+	const FVector Chest = Player->GetActorLocation() + FVector(0, 0, 20.f);
+	const float Pitch = FMath::Atan2(Chest.Z - Eye.Z, FVector::Dist2D(Chest, Eye));
+	const FVector Dir(FMath::Cos(Yaw) * FMath::Cos(Pitch), FMath::Sin(Yaw) * FMath::Cos(Pitch), FMath::Sin(Pitch));
+	const FVector Start = Eye + Dir * 55.f;
+	const FVector End = Eye + Dir * GD->Range * S;
+
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(GLSEnemyShot), false, this);
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Q);
+	const FVector Stop = bHit ? Hit.ImpactPoint : End;
+	DrawDebugLine(GetWorld(), Start, Stop, FColor(255, 154, 120), false, .07f, 0, 1.2f);
+
+	if (bHit && Hit.GetActor() == Player)
+	{
+		Player->ApplyHit(GD->Damage * .35f, GetActorLocation());
+	}
+}

@@ -1,0 +1,13 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.4",
+	"Category": "",
+	"Description": "Graylight Salvage: a first-person extraction shooter (Unreal port of the browser game).",
+	"Modules": [
+		{
+			"Name": "GraylightSalvage",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

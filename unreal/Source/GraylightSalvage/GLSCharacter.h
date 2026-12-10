@@ -1,0 +1,87 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "GLSCharacter.generated.h"
+
+class UCameraComponent;
+class USpotLightComponent;
+class UStaticMeshComponent;
+class AGLSGameMode;
+
+/** One frame of player input, gathered by the controller. */
+struct FGLSInput
+{
+	float Forward = 0.f;
+	float Right = 0.f;
+	bool bFire = false;
+	bool bAim = false;
+	bool bSprint = false;
+	bool bBlocked = false; // a panel is open: no shooting
+};
+
+/** The raider: first-person camera, flashlight, a placeholder gun viewmodel, and all raid state. */
+UCLASS()
+class GRAYLIGHTSALVAGE_API AGLSCharacter : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	AGLSCharacter();
+	virtual void BeginPlay() override;
+
+	void StartRaid(FName InGun, const TArray<FName>& Meds, const FVector& Location, float YawDeg);
+	void StopRaid();
+	void TickRaid(float Dt, const FGLSInput& In);
+
+	void Reload();
+	void Heal(FName Specific = NAME_None);
+	void ApplyHit(float Damage, const FVector& FromWorld);
+	void Message(const FString& Text, float Seconds = 1.2f);
+
+	bool IsMoving() const { return bMoving; }
+	bool IsAiming() const { return bAim; }
+	float CurrentSpread() const;
+
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<USpotLightComponent> Torch;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> ViewModel;
+
+	// Raid state (read by the HUD and menus).
+	bool bInRaid = false;
+	float Hp = 100.f;
+	FName GunId = TEXT("pistol");
+	int32 Mag = 0;
+	int32 Reserve = 0;
+	float ReloadT = 0.f;
+	float HealT = 0.f;
+	float HealTotal = 0.f;
+	TArray<FName> Bag;
+	int32 Kills = 0;
+	float HurtT = 0.f;
+	FVector HurtFrom = FVector::ZeroVector;
+	float HitMarkerT = 0.f;
+	bool bHitMarkerKill = false;
+	FString Flash;
+	float FlashT = 0.f;
+
+private:
+	void Fire();
+	void BuildViewModel();
+	void UpdateViewModel(float Dt);
+	AGLSGameMode* GM() const;
+
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> ViewModelParts;
+
+	int32 HealAmount = 0;
+	float Cooldown = 0.f;
+	float Recoil = 0.f;   // degrees of temporary pitch kick still applied
+	float KickBack = 0.f;
+	float Bob = 0.f;
+	float AimAlpha = 0.f;
+	float AimAlpha = 0.f;
+	bool bTriggerUsed = false;
+	bool bAim = false;
+	bool bSprint = false;
+	bool bMoving = false;
+};

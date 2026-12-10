@@ -1,0 +1,56 @@
+#include "GLSLootContainer.h"
+
+#include "Components/StaticMeshComponent.h"
+#include "GLSData.h"
+
+AGLSLootContainer::AGLSLootContainer()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	Root->SetMobility(EComponentMobility::Movable);
+	SetRootComponent(Root);
+}
+
+void AGLSLootContainer::Setup(FName InKind, const TArray<FName>& InItems, bool bAlreadyOpen)
+{
+	Kind = InKind;
+	Items = InItems;
+	bOpened = bAlreadyOpen;
+	Revealed = bAlreadyOpen ? Items.Num() : 0;
+
+	using namespace GLS;
+	struct FDim { FName K; float X, Y, Z; FLinearColor C; };
+	static const FDim Dims[] = {
+		{TEXT("crate"),   26, 26, 26, FLinearColor(0.19f, 0.13f, 0.05f)},
+		{TEXT("cabinet"), 30, 20, 44, FLinearColor(0.09f, 0.12f, 0.15f)},
+		{TEXT("safe"),    30, 30, 34, FLinearColor(0.025f, 0.03f, 0.035f)},
+		{TEXT("pile"),    16, 16, 10, FLinearColor(0.11f, 0.09f, 0.05f)},
+	};
+	for (const FDim& D : Dims)
+	{
+		if (D.K != Kind) continue;
+		const FVector Size(D.X * S, D.Y * S, D.Z * S);
+		const bool bSolid = Kind != TEXT("pile");
+		AddPart(this, GetRootComponent(), CubeMesh(), FVector(0, 0, Size.Z / 2), Size, D.C, bSolid);
+		if (Kind == TEXT("crate"))
+		{
+			// Lid band so crates read as crates.
+			AddPart(this, GetRootComponent(), CubeMesh(), FVector(0, 0, Size.Z * 0.82f), Size + FVector(1.5f, 1.5f, -Size.Z * 0.85f), FLinearColor(0.08f, 0.06f, 0.02f));
+		}
+		else if (Kind == TEXT("safe"))
+		{
+			// Door handle.
+			AddPart(this, GetRootComponent(), CubeMesh(), FVector(Size.X / 2 + 1.f, 0, Size.Z * 0.55f), FVector(2.5f, 15.f, 15.f), FLinearColor(0.35f, 0.38f, 0.4f));
+		}
+	}
+	// "body" has no mesh of its own: the fallen scavenger is the visual.
+}
+
+FString AGLSLootContainer::DisplayName() const
+{
+	if (Kind == TEXT("crate")) return TEXT("Supply crate");
+	if (Kind == TEXT("cabinet")) return TEXT("Cabinet");
+	if (Kind == TEXT("safe")) return TEXT("Safe");
+	if (Kind == TEXT("body")) return TEXT("Scavenger");
+	return TEXT("Dropped gear");
+}

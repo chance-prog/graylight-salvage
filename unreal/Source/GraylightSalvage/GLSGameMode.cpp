@@ -1,0 +1,510 @@
+#include "GLSGameMode.h"
+
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "GLSCharacter.h"
+#include "GLSData.h"
+#include "GLSEnemy.h"
+#include "GLSExtractZone.h"
+#include "GLSGameInstance.h"
+#include "GLSHUD.h"
+#include "GLSLevelBuilder.h"
+#include "GLSLootContainer.h"
+#include "GLSPlayerController.h"
+#include "GLSSaveGame.h"
+
+using namespace GLS;
+
+template <typename T>
+static void ShuffleArray(TArray<T>& A)
+{
+	for (int32 i = A.Num() - 1; i > 0; --i)
+	{
+		A.Swap(i, FMath::RandRange(0, i));
+	}
+}
+
+AGLSGameMode::AGLSGameMode()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	DefaultPawnClass = AGLSCharacter::StaticClass();
+	PlayerControllerClass = AGLSPlayerController::StaticClass();
+	HUDClass = AGLSHUD::StaticClass();
+}
+
+void AGLSGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+
+	FActorSpawnParameters P;
+	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	LevelBuilder = GetWorld()->SpawnActor<AGLSLevelBuilder>(AGLSLevelBuilder::StaticClass(), FTransform::Identity, P);
+	LevelBuilder->Build();
+
+	MenuCam = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, P);
+	MenuCam->GetCameraComponent()->SetFieldOfView(80.f);
+	MenuCam->GetCameraComponent()->bConstrainAspectRatio = false;
+
+	GoHome();
+}
+
+UGLSSaveGame* AGLSGameMode::Save() const
+{
+	UGLSGameInstance* GI = GetGameInstance<UGLSGameInstance>();
+	return GI ? GI->GetSave() : nullptr;
+}
+
+void AGLSGameMode::Persist()
+{
+	if (UGLSGameInstance* GI = GetGameInstance<UGLSGameInstance>()) GI->Persist();
+}
+
+AGLSCharacter* AGLSGameMode::GetRaider() const
+{
+	APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	return PC ? Cast<AGLSCharacter>(PC->GetPawn()) : nullptr;
+}
+
+void AGLSGameMode::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	Clock += Dt;
+	BannerT -= Dt;
+
+	if (Phase != EGLSPhase::Raid && MenuCam)
+	{
+		// Slow fly-over of the zone behind the menus, as in the browser.
+		const float T = Clock;
+		MenuCam->SetActorLocationAndRotation(
+			ToWorld(1300.f + 820.f * FMath::Sin(T * .05f), 1000.f + 600.f * FMath::Sin(T * .037f), 330.f * S),
+			FRotator(-26.f, FMath::RadiansToDegrees(T * .06f), 0.f));
+		return;
+	}
+	if (!IsRaidLive()) return;
+
+	TimeLeft -= Dt;
+	if (TimeLeft <= 0.f)
+	{
+		TimeLeft = 0.f;
+		EndRaid(TEXT("mia"));
+		return;
+	}
+
+	AGLSCharacter* Raider = GetRaider();
+	if (!Raider) return;
+
+	// Searching reveals one item every 0.45 s; walking away closes the container.
+	if (AGLSLootContainer* C = OpenLoot.Get())
+	{
+		if (FVector::Dist2D(C->GetActorLocation(), Raider->GetActorLocation()) > LootCloseRange * S)
+		{
+			CloseLoot();
+		}
+		else if (C->Revealed < C->Items.Num())
+		{
+			C->SearchT += Dt;
+			if (C->SearchT > .45f)
+			{
+				C->SearchT = 0.f;
+				++C->Revealed;
+				Touch();
+			}
+		}
+	}
+
+	bool bInside = false;
+	for (AGLSExtractZone* E : Extracts)
+	{
+		if (E && E->Contains(Raider->GetActorLocation())) { bInside = true; break; }
+	}
+	if (bInside)
+	{
+		ExtractHoldT += Dt;
+		if (ExtractHoldT >= ExtractHold) EndRaid(TEXT("ext"));
+	}
+	else
+	{
+		ExtractHoldT = 0.f;
+	}
+}
+
+// --- Hideout -------------------------------------------------------------------------------------
+
+TArray<FName> AGLSGameMode::LoadoutGuns() const
+{
+	TArray<FName> Out = {TEXT("pistol")};
+	if (UGLSSaveGame* Sv = Save())
+	{
+		for (FName Id : Sv->Stash)
+		{
+			const FItemDef* D = Item(Id);
+			if (D && D->bGun) Out.AddUnique(Id);
+		}
+	}
+	return Out;
+}
+
+TArray<FName> AGLSGameMode::MedsToBring() const
+{
+	TArray<FName> Out;
+	if (UGLSSaveGame* Sv = Save())
+	{
+		for (FName M : {FName(TEXT("kit")), FName(TEXT("band"))})
+		{
+			for (FName Id : Sv->Stash)
+			{
+				if (Id == M && Out.Num() < 3) Out.Add(M);
+			}
+		}
+	}
+	return Out;
+}
+
+void AGLSGameMode::GoHome()
+{
+	ClearRaidActors();
+	Phase = EGLSPhase::Hideout;
+	bPaused = false;
+	ResetClicks = 0;
+	if (UGLSSaveGame* Sv = Save())
+	{
+		if (Sv->Equipped != TEXT("pistol") && !Sv->Stash.Contains(Sv->Equipped)) Sv->Equipped = TEXT("pistol");
+	}
+	Persist();
+	Touch();
+}
+
+void AGLSGameMode::SellItem(int32 StashIndex)
+{
+	UGLSSaveGame* Sv = Save();
+	if (!Sv || !Sv->Stash.IsValidIndex(StashIndex)) return;
+	if (const FItemDef* D = Item(Sv->Stash[StashIndex])) Sv->Credits += D->Value;
+	Sv->Stash.RemoveAt(StashIndex);
+	GoHome();
+}
+
+void AGLSGameMode::SellAllLoot()
+{
+	UGLSSaveGame* Sv = Save();
+	if (!Sv) return;
+	Sv->Stash.RemoveAll([Sv](FName Id)
+	{
+		const FItemDef* D = Item(Id);
+		if (D && !D->bGun && !D->Heal) { Sv->Credits += D->Value; return true; }
+		return false;
+	});
+	GoHome();
+}
+
+void AGLSGameMode::Buy(FName Id)
+{
+	UGLSSaveGame* Sv = Save();
+	if (!Sv) return;
+	for (const FShopEntry& E : Shop())
+	{
+		if (E.Id == Id && Sv->Credits >= E.Price)
+		{
+			Sv->Credits -= E.Price;
+			Sv->Stash.Add(Id);
+			if (Item(Id)->bGun) Sv->Equipped = Id;
+			break;
+		}
+	}
+	GoHome();
+}
+
+void AGLSGameMode::Equip(FName Id)
+{
+	if (UGLSSaveGame* Sv = Save()) Sv->Equipped = Id;
+	GoHome();
+}
+
+void AGLSGameMode::ResetProgress()
+{
+	if (++ResetClicks < 2) { Touch(); return; } // first click arms it, like the browser
+	if (UGLSGameInstance* GI = GetGameInstance<UGLSGameInstance>()) GI->ResetProgress();
+	GoHome();
+}
+
+void AGLSGameMode::Deploy()
+{
+	UGLSSaveGame* Sv = Save();
+	AGLSCharacter* Raider = GetRaider();
+	if (!Sv || !Raider || !LevelBuilder) return;
+
+	const FName Pistol(TEXT("pistol"));
+	const FName Eq = (Sv->Equipped != Pistol && Sv->Stash.Contains(Sv->Equipped)) ? Sv->Equipped : Pistol;
+	if (Eq != Pistol) Sv->Stash.RemoveSingle(Eq);
+	TArray<FName> Meds;
+	for (FName M : {FName(TEXT("kit")), FName(TEXT("band"))})
+	{
+		while (Meds.Num() < 3 && Sv->Stash.Contains(M)) { Sv->Stash.RemoveSingle(M); Meds.Add(M); }
+	}
+	Brought = Meds;
+	if (Eq != Pistol) Brought.Insert(Eq, 0);
+	Persist();
+
+	const FVector2D Sp = LevelBuilder->Spawns[FMath::RandRange(0, LevelBuilder->Spawns.Num() - 1)];
+
+	// Two of the four extracts open, never the ones right next to the spawn.
+	TArray<FGLSExtractDef> Ex = LevelBuilder->ExtractDefs.FilterByPredicate([&](const FGLSExtractDef& E) { return FVector2D::Distance(E.P, Sp) > 900.f; });
+	ShuffleArray(Ex);
+	FActorSpawnParameters P;
+	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	for (int32 i = 0; i < FMath::Min(2, Ex.Num()); ++i)
+	{
+		AGLSExtractZone* Z = GetWorld()->SpawnActor<AGLSExtractZone>(AGLSExtractZone::StaticClass(), FTransform(ToWorld(Ex[i].P.X, Ex[i].P.Y)), P);
+		Z->Setup(Ex[i].Name, ExtractRadius);
+		Extracts.Add(Z);
+	}
+
+	for (const FGLSSpot& Spot : LevelBuilder->LootSpots)
+	{
+		if (FMath::FRand() < (Spot.Kind == TEXT("safe") ? .6f : .75f))
+		{
+			SpawnContainer(Spot.P, Spot.Kind, Roll(Spot.Kind), false);
+		}
+	}
+
+	// 8 scavengers out in the open, 4 in buildings, 1 elite in a big building, all away from the spawn.
+	TArray<FVector2D> Far = LevelBuilder->EnemySpots.FilterByPredicate([&](const FVector2D& E) { return FVector2D::Distance(E, Sp) > 800.f; });
+	TArray<FVector2D> Outside, Inside;
+	for (int32 i = 0; i < Far.Num(); ++i) (i < 9 ? Inside : Outside).Add(Far[i]);
+	ShuffleArray(Outside);
+	ShuffleArray(Inside);
+	auto SpawnEnemy = [&](const FVector2D& At, bool bElite)
+	{
+		const FVector2D Jit(FMath::FRandRange(-20.f, 20.f), FMath::FRandRange(-20.f, 20.f));
+		AGLSEnemy* E = GetWorld()->SpawnActor<AGLSEnemy>(AGLSEnemy::StaticClass(), FTransform(ToWorld(At.X + Jit.X, At.Y + Jit.Y, 92.f)), P);
+		E->Setup(bElite);
+		Enemies.Add(E);
+	};
+	for (int32 i = 0; i < FMath::Min(8, Outside.Num()); ++i) SpawnEnemy(Outside[i], false);
+	for (int32 i = 0; i < FMath::Min(4, Inside.Num()); ++i) SpawnEnemy(Inside[i], false);
+	TArray<FVector2D> EliteSpots;
+	for (int32 Idx : {2, 4})
+	{
+		if (LevelBuilder->EnemySpots.IsValidIndex(Idx) && FVector2D::Distance(LevelBuilder->EnemySpots[Idx], Sp) > 800.f) EliteSpots.Add(LevelBuilder->EnemySpots[Idx]);
+	}
+	if (EliteSpots.Num()) SpawnEnemy(EliteSpots[FMath::RandRange(0, EliteSpots.Num() - 1)], true);
+
+	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(WH / 2 - Sp.Y, WW / 2 - Sp.X));
+	Raider->StartRaid(Eq, Meds, ToWorld(Sp.X, Sp.Y, 95.f), Yaw);
+
+	TimeLeft = RaidLength;
+	ExtractHoldT = 0.f;
+	OpenLoot = nullptr;
+	bInventoryOpen = false;
+	bPaused = false;
+	Phase = EGLSPhase::Raid;
+	TArray<FString> Names;
+	for (AGLSExtractZone* Z : Extracts) Names.Add(Z->ZoneName);
+	Banner = FString::Printf(TEXT("Extracts open: %s"), *FString::Join(Names, TEXT(" and ")));
+	BannerSub = TEXT("Follow the teal beams. Find loot, then get out before the timer ends");
+	BannerT = 5.f;
+	Touch();
+}
+
+// --- Raid ----------------------------------------------------------------------------------------
+
+AGLSLootContainer* AGLSGameMode::SpawnContainer(const FVector2D& Plan, FName Kind, const TArray<FName>& Items, bool bOpen)
+{
+	FActorSpawnParameters P;
+	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	const FRotator Rot(0.f, Kind == TEXT("body") ? 0.f : FMath::FRand() * 34.f, 0.f);
+	AGLSLootContainer* C = GetWorld()->SpawnActor<AGLSLootContainer>(AGLSLootContainer::StaticClass(), FTransform(Rot, ToWorld(Plan.X, Plan.Y)), P);
+	C->Setup(Kind, Items, bOpen);
+	Containers.Add(C);
+	return C;
+}
+
+void AGLSGameMode::ClearRaidActors()
+{
+	for (AGLSEnemy* E : Enemies) if (E) E->Destroy();
+	for (AGLSLootContainer* C : Containers) if (C) C->Destroy();
+	for (AGLSExtractZone* Z : Extracts) if (Z) Z->Destroy();
+	Enemies.Reset();
+	Containers.Reset();
+	Extracts.Reset();
+	OpenLoot = nullptr;
+	bInventoryOpen = false;
+}
+
+void AGLSGameMode::EndRaid(FName Kind)
+{
+	if (Phase != EGLSPhase::Raid) return;
+	AGLSCharacter* Raider = GetRaider();
+	UGLSSaveGame* Sv = Save();
+
+	TArray<FName> Carried;
+	if (Raider)
+	{
+		if (Raider->GunId != TEXT("pistol")) Carried.Add(Raider->GunId);
+		Carried.Append(Raider->Bag);
+	}
+	const int32 Kills = Raider ? Raider->Kills : 0;
+	if (Sv)
+	{
+		Sv->Raids++;
+		Sv->Kills += Kills;
+		if (Kind == TEXT("ext"))
+		{
+			Sv->Extracts++;
+			Sv->Stash.Append(Carried);
+			Sv->BestHaul = FMath::Max(Sv->BestHaul, ValueOf(Carried) - ValueOf(Brought));
+		}
+	}
+	Persist();
+
+	LastEnd = Kind;
+	LastCarried = Carried;
+	LastNet = Kind == TEXT("ext") ? ValueOf(Carried) - ValueOf(Brought) : ValueOf(Carried);
+	LastKills = Kills;
+	LastTimeInZone = RaidLength - TimeLeft;
+
+	if (Raider) Raider->StopRaid();
+	ClearRaidActors();
+	Phase = EGLSPhase::Summary;
+	bPaused = false;
+	Touch();
+}
+
+void AGLSGameMode::SetPaused(bool bPause)
+{
+	if (Phase != EGLSPhase::Raid) return;
+	bPaused = bPause;
+	Touch();
+}
+
+AGLSLootContainer* AGLSGameMode::FindNearestContainer() const
+{
+	AGLSCharacter* Raider = GetRaider();
+	if (!Raider) return nullptr;
+	AGLSLootContainer* Best = nullptr;
+	float BestD = InteractRange * S;
+	for (AGLSLootContainer* C : Containers)
+	{
+		if (!C || !C->IsWorthOpening()) continue;
+		const float D = FVector::Dist2D(C->GetActorLocation(), Raider->GetActorLocation());
+		if (D < BestD) { BestD = D; Best = C; }
+	}
+	return Best;
+}
+
+void AGLSGameMode::Interact()
+{
+	if (!IsRaidLive()) return;
+	if (OpenLoot.IsValid()) { CloseLoot(); return; }
+	if (AGLSLootContainer* C = FindNearestContainer())
+	{
+		C->bOpened = true;
+		OpenLoot = C;
+		bInventoryOpen = false;
+		Touch();
+	}
+}
+
+void AGLSGameMode::CloseLoot()
+{
+	OpenLoot = nullptr;
+	Touch();
+}
+
+void AGLSGameMode::ToggleInventory()
+{
+	if (!IsRaidLive()) return;
+	if (OpenLoot.IsValid()) { CloseLoot(); return; }
+	bInventoryOpen = !bInventoryOpen;
+	Touch();
+}
+
+void AGLSGameMode::TakeItem(int32 Index)
+{
+	AGLSLootContainer* C = OpenLoot.Get();
+	AGLSCharacter* Raider = GetRaider();
+	if (!C || !Raider || Index < 0 || Index >= C->Revealed) return;
+	const FName Id = C->Items[Index];
+	const FItemDef* D = Item(Id);
+	if (D && D->Ammo)
+	{
+		Raider->Reserve += D->Ammo;
+	}
+	else
+	{
+		if (Raider->Bag.Num() >= BagSize) { Raider->Message(TEXT("Backpack full")); return; }
+		Raider->Bag.Add(Id);
+	}
+	C->Items.RemoveAt(Index);
+	C->Revealed--;
+	Touch();
+}
+
+void AGLSGameMode::TakeAll()
+{
+	AGLSLootContainer* C = OpenLoot.Get();
+	AGLSCharacter* Raider = GetRaider();
+	if (!C || !Raider) return;
+	for (int32 i = C->Revealed - 1; i >= 0; --i)
+	{
+		const FItemDef* D = Item(C->Items[i]);
+		if (Raider->Bag.Num() >= BagSize && !(D && D->Ammo)) continue;
+		TakeItem(i);
+	}
+	if (Raider->Bag.Num() >= BagSize) Raider->Message(TEXT("Backpack full"));
+}
+
+void AGLSGameMode::DropItem(int32 BagIndex)
+{
+	AGLSCharacter* Raider = GetRaider();
+	if (!Raider || !Raider->Bag.IsValidIndex(BagIndex)) return;
+	const FName Id = Raider->Bag[BagIndex];
+	Raider->Bag.RemoveAt(BagIndex);
+
+	AGLSLootContainer* Pile = nullptr;
+	for (AGLSLootContainer* C : Containers)
+	{
+		if (C && C->Kind == TEXT("pile") && FVector::Dist2D(C->GetActorLocation(), Raider->GetActorLocation()) < 40.f * S) { Pile = C; break; }
+	}
+	if (!Pile)
+	{
+		const FVector Front = Raider->GetActorLocation() + Raider->GetActorForwardVector() * 20.f * S;
+		Pile = SpawnContainer(ToPlan(Front), TEXT("pile"), {}, true);
+	}
+	Pile->Items.Add(Id);
+	Pile->Revealed = Pile->Items.Num();
+	Touch();
+}
+
+void AGLSGameMode::UseItem(int32 BagIndex)
+{
+	AGLSCharacter* Raider = GetRaider();
+	if (!Raider || !Raider->Bag.IsValidIndex(BagIndex)) return;
+	Raider->Heal(Raider->Bag[BagIndex]);
+	Touch();
+}
+
+void AGLSGameMode::OnEnemyKilled(AGLSEnemy* Enemy)
+{
+	TArray<FName> Drop;
+	if (Enemy->GunId != TEXT("pistol")) Drop.Add(Enemy->GunId);
+	Drop.Add(TEXT("ammo"));
+	if (FMath::FRand() < .55f) Drop.Append(Roll(TEXT("crate")));
+	if (Enemy->bElite)
+	{
+		TArray<FName> Safe = Roll(TEXT("safe"));
+		for (int32 i = 0; i < FMath::Min(2, Safe.Num()); ++i) Drop.Add(Safe[i]);
+	}
+	if (FMath::FRand() < .3f) Drop.Add(TEXT("band"));
+	SpawnContainer(ToPlan(Enemy->GetActorLocation()), TEXT("body"), Drop, false);
+}
+
+void AGLSGameMode::OnGunshot(const FVector& Where)
+{
+	const FVector2D At = ToPlan(Where);
+	for (AGLSEnemy* E : Enemies)
+	{
+		if (E && FVector2D::Distance(ToPlan(E->GetActorLocation()), At) < 620.f) E->Alert(At);
+	}
+}
