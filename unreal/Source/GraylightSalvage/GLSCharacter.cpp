@@ -281,9 +281,9 @@ void AGLSCharacter::Fire()
 		{
 			UGameplayStatics::PlaySound2D(this, Snd);
 		}
-		if (UParticleSystem* Flash = LoadArt<UParticleSystem>(GunArt->MuzzleFlash))
+		if (UParticleSystem* MuzzleFX = LoadArt<UParticleSystem>(GunArt->MuzzleFlash))
 		{
-			UGameplayStatics::SpawnEmitterAttached(Flash, GunMesh, GunArt->MuzzleSocket);
+			UGameplayStatics::SpawnEmitterAttached(MuzzleFX, GunMesh, GunArt->MuzzleSocket);
 		}
 	}
 
