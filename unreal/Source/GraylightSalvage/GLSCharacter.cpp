@@ -1,6 +1,12 @@
 #include "GLSCharacter.h"
 
+#include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Kismet/GameplayStatics.h"
+#include "Particles/ParticleSystem.h"
+#include "Sound/SoundBase.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -11,10 +17,18 @@
 #include "GLSData.h"
 #include "GLSEnemy.h"
 #include "GLSGameMode.h"
+#include "GLSWeaponArt.h"
 
 using namespace GLS;
 
 static constexpr float BaseFov = 90.f;
+
+/** Loads an art-pack asset quietly; null for an empty path or a missing pack. */
+template <typename T>
+static T* LoadArt(const FString& Path)
+{
+	return Path.IsEmpty() ? nullptr : LoadObject<T>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+}
 static const FVector HipPos(34.f, 11.f, -11.f);
 static const FVector AdsPos(27.f, 0.f, -4.2f);
 
@@ -44,6 +58,19 @@ AGLSCharacter::AGLSCharacter()
 	ViewModel = CreateDefaultSubobject<USceneComponent>(TEXT("ViewModel"));
 	ViewModel->SetupAttachment(Camera);
 	ViewModel->SetRelativeLocation(HipPos);
+
+	Arms = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Arms"));
+	Arms->SetupAttachment(Camera);
+	Arms->SetCastShadow(false);
+	Arms->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Arms->SetVisibility(false);
+	Arms->bCastHiddenShadow = false;
+
+	GunMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("GunMesh"));
+	GunMesh->SetupAttachment(Arms);
+	GunMesh->SetCastShadow(false);
+	GunMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	GunMesh->SetVisibility(false);
 
 	bUseControllerRotationYaw = true;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
@@ -87,6 +114,12 @@ void AGLSCharacter::StartRaid(FName InGun, const TArray<FName>& Meds, const FVec
 
 	BuildViewModel();
 	ViewModel->SetVisibility(true, true);
+	bUseArms = SetupArms();
+	if (bUseArms)
+	{
+		ViewModel->SetVisibility(false, true);
+		ActionT = GunArt ? PlayArms(GunArt->Equip, false) : 0.f;
+	}
 	Torch->SetVisibility(true);
 	Camera->SetFieldOfView(BaseFov);
 	bInRaid = true;
@@ -99,7 +132,9 @@ void AGLSCharacter::StopRaid()
 	GetCharacterMovement()->DisableMovement();
 	SetActorEnableCollision(false);
 	ViewModel->SetVisibility(false, true);
+	Arms->SetVisibility(false, true);
 	Torch->SetVisibility(false);
+	bUseArms = false;
 }
 
 float AGLSCharacter::CurrentSpread() const
@@ -207,6 +242,29 @@ void AGLSCharacter::Fire()
 	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Q);
 	const FVector Stop = bHit ? Hit.ImpactPoint : End;
 
+	const UGLSWeaponArt* Art = GetDefault<UGLSWeaponArt>();
+	if (bHit)
+	{
+		const bool bEnemy = Cast<AGLSEnemy>(Hit.GetActor()) != nullptr;
+		if (UParticleSystem* FX = LoadArt<UParticleSystem>((bEnemy ? Art->HitCharacterFX : Art->ImpactFX)))
+		{
+			UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), FX, Stop, Hit.ImpactNormal.Rotation());
+		}
+	}
+	if (bUseArms && GunArt)
+	{
+		ActionT = PlayArms(GunArt->Fire, false);
+		PlayGun(GunArt->GunFire);
+		if (USoundBase* Snd = LoadArt<USoundBase>(GunArt->ShotSound))
+		{
+			UGameplayStatics::PlaySound2D(this, Snd);
+		}
+		if (UParticleSystem* Flash = LoadArt<UParticleSystem>(GunArt->MuzzleFlash))
+		{
+			UGameplayStatics::SpawnEmitterAttached(Flash, GunMesh, GunArt->MuzzleSocket);
+		}
+	}
+
 	if (bHit)
 	{
 		if (AGLSEnemy* E = Cast<AGLSEnemy>(Hit.GetActor()))
@@ -225,8 +283,7 @@ void AGLSCharacter::Fire()
 	}
 
 	// Tracer from the muzzle (debug lines are a placeholder for a real tracer/Niagara effect).
-	const float L = G->Length * 1.3f;
-	const FVector Muzzle = ViewModel->GetComponentTransform().TransformPosition(FVector(L - 2.f, 0.f, 1.f));
+	const FVector Muzzle = MuzzleLocation();
 	DrawDebugLine(GetWorld(), Muzzle, Stop, FColor(255, 230, 160), false, .06f, 0, .8f);
 
 	// Kick.
@@ -248,6 +305,16 @@ void AGLSCharacter::Reload()
 	const FGunDef* G = Gun(GunId);
 	if (ReloadT > 0.f || Mag >= G->Mag || Reserve <= 0 || HealT > 0.f) return;
 	ReloadT = G->Reload;
+	if (bUseArms && GunArt)
+	{
+		const bool bEmpty = Mag == 0 && !GunArt->ReloadEmpty.IsEmpty();
+		ActionT = PlayArms(bEmpty ? GunArt->ReloadEmpty : GunArt->Reload, false, G->Reload);
+		PlayGun(bEmpty ? GunArt->GunReloadEmpty : GunArt->GunReload, G->Reload);
+		if (USoundBase* Snd = LoadArt<USoundBase>(GunArt->ReloadSound))
+		{
+			UGameplayStatics::PlaySound2D(this, Snd);
+		}
+	}
 }
 
 void AGLSCharacter::Heal(FName Specific)
@@ -330,5 +397,97 @@ void AGLSCharacter::UpdateViewModel(float Dt)
 	ViewModel->SetRelativeLocation(Pos);
 	ViewModel->SetRelativeRotation(FRotator(-ReloadDip * 3.f + KickBack, 0.f, 0.f));
 	// The DMR is aimed through a scope overlay drawn by the HUD.
-	ViewModel->SetVisibility(!(G->Id == TEXT("dmr") && AimAlpha > .85f), true);
+	const bool bScoped = G->Id == TEXT("dmr") && AimAlpha > .85f;
+	if (!bUseArms)
+	{
+		ViewModel->SetVisibility(!bScoped, true);
+		return;
+	}
+
+	// Pack arms: same procedural offsets, on top of the hip/ADS placement.
+	const UGLSWeaponArt* Art = GetDefault<UGLSWeaponArt>();
+	const FVector Ads = GunArt && !GunArt->AdsOffset.IsZero() ? GunArt->AdsOffset : Art->ArmsOffset;
+	FVector ArmsPos = FMath::Lerp(Art->ArmsOffset, Ads, AimAlpha);
+	ArmsPos += FVector(-KickBack * 1.2f, BobY * 2.f, (BobZ - HealDip) * 2.f);
+	Arms->SetRelativeLocation(ArmsPos);
+	Arms->SetVisibility(!bScoped, true);
+
+	// Loop idle / walk / sprint between one-shot actions (fire, reload, equip).
+	ActionT -= Dt;
+	if (ActionT <= 0.f && GunArt)
+	{
+		const FString& Loop = bSprint && !GunArt->Sprint.IsEmpty() ? GunArt->Sprint
+			: bMoving && !GunArt->Walk.IsEmpty() ? GunArt->Walk : GunArt->Idle;
+		if (Loop != CurrentLoop)
+		{
+			PlayArms(Loop, true);
+			CurrentLoop = Loop;
+		}
+	}
+}
+
+bool AGLSCharacter::SetupArms()
+{
+	const UGLSWeaponArt* Art = GetDefault<UGLSWeaponArt>();
+	GunArt = Art->bUseWeaponArt ? Art->Find(GunId) : nullptr;
+	if (!GunArt) return false;
+	USkeletalMesh* ArmsAsset = LoadArt<USkeletalMesh>(Art->ArmsMesh);
+	USkeletalMesh* GunAsset = LoadArt<USkeletalMesh>(GunArt->GunMesh);
+	UAnimationAsset* Idle = LoadArt<UAnimationAsset>(GunArt->Idle);
+	if (!ArmsAsset || !GunAsset || !Idle)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("GLS: weapon art for %s incomplete (arms %d, gun %d, idle %d); using placeholder gun"),
+			*GunId.ToString(), ArmsAsset != nullptr, GunAsset != nullptr, Idle != nullptr);
+		return false;
+	}
+
+	Arms->SetSkeletalMeshAsset(ArmsAsset);
+	Arms->SetRelativeLocationAndRotation(Art->ArmsOffset, Art->ArmsRotation);
+	Arms->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	GunMesh->SetSkeletalMeshAsset(GunAsset);
+	GunMesh->AttachToComponent(Arms, FAttachmentTransformRules::SnapToTargetNotIncludingScale, GunArt->HandSocket);
+	GunMesh->SetRelativeLocationAndRotation(GunArt->GunOffset, GunArt->GunRotation);
+	GunMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	Arms->SetVisibility(true, true);
+	CurrentLoop.Reset();
+	return true;
+}
+
+float AGLSCharacter::PlayArms(const FString& Path, bool bLoop, float DesiredLength)
+{
+	if (Path.IsEmpty()) return 0.f;
+	UAnimationAsset* A = LoadArt<UAnimationAsset>(Path);
+	if (!A) return 0.f;
+	Arms->PlayAnimation(A, bLoop);
+	CurrentLoop.Reset();
+	const UAnimSequenceBase* Seq = Cast<UAnimSequenceBase>(A);
+	const float Len = Seq ? Seq->GetPlayLength() : 0.f;
+	if (DesiredLength > 0.f && Len > 0.f)
+	{
+		Arms->SetPlayRate(Len / DesiredLength);
+		return DesiredLength;
+	}
+	Arms->SetPlayRate(1.f);
+	return Len;
+}
+
+void AGLSCharacter::PlayGun(const FString& Path, float DesiredLength)
+{
+	if (Path.IsEmpty()) return;
+	UAnimationAsset* A = LoadArt<UAnimationAsset>(Path);
+	if (!A) return;
+	GunMesh->PlayAnimation(A, false);
+	const UAnimSequenceBase* Seq = Cast<UAnimSequenceBase>(A);
+	const float Len = Seq ? Seq->GetPlayLength() : 0.f;
+	GunMesh->SetPlayRate(DesiredLength > 0.f && Len > 0.f ? Len / DesiredLength : 1.f);
+}
+
+FVector AGLSCharacter::MuzzleLocation() const
+{
+	if (bUseArms && GunArt && GunMesh->DoesSocketExist(GunArt->MuzzleSocket))
+	{
+		return GunMesh->GetSocketLocation(GunArt->MuzzleSocket);
+	}
+	const float L = Gun(GunId)->Length * 1.3f;
+	return ViewModel->GetComponentTransform().TransformPosition(FVector(L - 2.f, 0.f, 1.f));
 }

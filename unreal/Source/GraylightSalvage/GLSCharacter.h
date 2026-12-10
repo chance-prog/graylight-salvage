@@ -7,6 +7,9 @@
 class UCameraComponent;
 class USpotLightComponent;
 class UStaticMeshComponent;
+class USkeletalMeshComponent;
+class UAnimationAsset;
+struct FGLSGunArt;
 class AGLSGameMode;
 
 /** One frame of player input, gathered by the controller. */
@@ -46,6 +49,9 @@ public:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USpotLightComponent> Torch;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> ViewModel;
+	/** First-person arms and weapon from the weapon art pack (see UGLSWeaponArt). */
+	UPROPERTY(VisibleAnywhere) TObjectPtr<USkeletalMeshComponent> Arms;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<USkeletalMeshComponent> GunMesh;
 
 	// Raid state (read by the HUD and menus).
 	bool bInRaid = false;
@@ -70,6 +76,10 @@ private:
 	void BuildViewModel();
 	void UpdateViewModel(float Dt);
 	AGLSGameMode* GM() const;
+	bool SetupArms();
+	float PlayArms(const FString& Path, bool bLoop, float DesiredLength = 0.f);
+	void PlayGun(const FString& Path, float DesiredLength = 0.f);
+	FVector MuzzleLocation() const;
 
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> ViewModelParts;
 
@@ -79,6 +89,10 @@ private:
 	float KickBack = 0.f;
 	float Bob = 0.f;
 	float AimAlpha = 0.f;
+	bool bUseArms = false;
+	const FGLSGunArt* GunArt = nullptr;
+	float ActionT = 0.f;
+	FString CurrentLoop;
 	bool bTriggerUsed = false;
 	bool bAim = false;
 	bool bSprint = false;

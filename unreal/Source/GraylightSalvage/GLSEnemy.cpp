@@ -8,6 +8,9 @@
 #include "GLSData.h"
 #include "GLSGameMode.h"
 #include "GLSLevelBuilder.h"
+#include "GLSWeaponArt.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 
 using namespace GLS;
 
@@ -292,6 +295,17 @@ void AGLSEnemy::FireAtPlayer()
 	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Q);
 	const FVector Stop = bHit ? Hit.ImpactPoint : End;
 	DrawDebugLine(GetWorld(), Start, Stop, FColor(255, 154, 120), false, .07f, 0, 1.2f);
+
+	const FString& SoundPath = GetDefault<UGLSWeaponArt>()->EnemyShotSound;
+	if (!SoundPath.IsEmpty())
+	{
+		if (USoundBase* Snd = LoadObject<USoundBase>(nullptr, *SoundPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
+		{
+			// Louder the closer it is, like the browser's distance falloff.
+			const float Vol = FMath::Max(0.f, 1.f - FVector::Dist(GetActorLocation(), Player->GetActorLocation()) / (1100.f * S)) * .6f;
+			if (Vol > 0.01f) UGameplayStatics::PlaySoundAtLocation(this, Snd, GetActorLocation(), Vol);
+		}
+	}
 
 	if (bHit && Hit.GetActor() == Player)
 	{
