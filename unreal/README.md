@@ -11,6 +11,7 @@ The same loop and numbers as the browser version:
 - **Hideout:** a stash sorted by value, sell one item or sell all loot, a trader (bandage, medkit, SMG, rifle, DMR), a loadout picker, up to 3 meds taken from the stash, stats, and a reset that needs two clicks. Progress is saved to a `gls-save` save slot.
 - **Raid:** first-person with mouse look, hitscan guns (pistol, Vex SMG, Kestrel rifle, Longreach DMR) with spread, recoil, aim-down-sights zoom and double-damage headshots. The DMR uses a scope overlay. You can reload and heal with bandages or medkits.
 - **Map:** the same seeded layout as the browser game (9 buildings with doors, 46 pieces of cover, roads), scaled so 1 browser pixel is 2.5 cm.
+- **Weapon light:** there's no flashlight by default. A weapon light is a loot item; while one is in your backpack it's mounted on your gun (T toggles it). Extract with it and it's brought along next raid.
 - **Loot:** crates, cabinets and safes roll by rarity, using the same tables. Searching reveals one item every 0.45 s. Ammo boxes go straight into spare rounds. The backpack holds 16 items, and you can drop items into a pile.
 - **Enemies:** 12 scavengers and 1 elite with the browser's patrol, hunt and fight logic: vision cone, reaction time, strafing, bursts and reloads. Gunfire draws them in, and when they go down they drop their gun and pack.
 - **Extraction:** 2 of the 4 exits open each raid, marked with teal beams. You hold inside one for 7 s. The raid lasts 8 minutes, and if you die or run out of time you lose everything you carried.
@@ -30,7 +31,7 @@ The same loop and numbers as the browser version:
 | F | Take all |
 | Tab or I | Backpack |
 | H | Heal |
-| T | Flashlight on or off |
+| T | Weapon light on or off (if you found one) |
 | P or Esc | Pause (in the editor, Esc stops Play, so use P) |
 
 ## Open and build it

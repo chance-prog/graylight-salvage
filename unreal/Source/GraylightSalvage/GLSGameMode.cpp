@@ -158,6 +158,7 @@ TArray<FName> AGLSGameMode::MedsToBring() const
 				if (Id == M && Out.Num() < 3) Out.Add(M);
 			}
 		}
+		if (Sv->Stash.Contains(TEXT("light"))) Out.Add(TEXT("light"));
 	}
 	return Out;
 }
@@ -192,7 +193,7 @@ void AGLSGameMode::SellAllLoot()
 	Sv->Stash.RemoveAll([Sv](FName Id)
 	{
 		const FItemDef* D = Item(Id);
-		if (D && !D->bGun && !D->Heal) { Sv->Credits += D->Value; return true; }
+		if (D && !D->bGun && !D->Heal && !IsAttachment(Id)) { Sv->Credits += D->Value; return true; }
 		return false;
 	});
 	GoHome();
@@ -242,6 +243,8 @@ void AGLSGameMode::Deploy()
 	{
 		while (Meds.Num() < 3 && Sv->Stash.Contains(M)) { Sv->Stash.RemoveSingle(M); Meds.Add(M); }
 	}
+	// A weapon light in the stash goes on your gun.
+	if (Sv->Stash.Contains(TEXT("light"))) { Sv->Stash.RemoveSingle(TEXT("light")); Meds.Add(TEXT("light")); }
 	Brought = Meds;
 	if (Eq != Pistol) Brought.Insert(Eq, 0);
 	Persist();

@@ -311,7 +311,7 @@ TSharedRef<SWidget> AGLSPlayerController::BuildHideout()
 	for (FName Id : Sv->Stash)
 	{
 		const FItemDef* D = Item(Id);
-		if (D && !D->bGun && !D->Heal) LootValue += D->Value;
+		if (D && !D->bGun && !D->Heal && !IsAttachment(Id)) LootValue += D->Value;
 	}
 
 	TSharedRef<SVerticalBox> Right = SNew(SVerticalBox);
@@ -332,7 +332,7 @@ TSharedRef<SWidget> AGLSPlayerController::BuildHideout()
 	for (FName M : Meds) MedNames.Add(ItemName(M));
 	Right->AddSlot().AutoHeight().Padding(0.f, 8.f)
 	[
-		Txt(Meds.Num() ? TEXT("Bringing ") + FString::Join(MedNames, TEXT(", ")) + TEXT(" from your stash.") : TEXT("No meds in stash. Buy some below."), 11, ColMuted, false, true)
+		Txt(Meds.Num() ? TEXT("Bringing ") + FString::Join(MedNames, TEXT(", ")) + TEXT(" from your stash.") : TEXT("No meds in stash. Buy some below. Weapon lights you find go on your gun automatically."), 11, ColMuted, false, true)
 	];
 	Right->AddSlot().AutoHeight().Padding(0.f, 4.f, 0.f, 14.f)
 	[
@@ -551,6 +551,6 @@ TSharedRef<SWidget> AGLSPlayerController::BuildInventoryPanel()
 		];
 	}
 	if (R->Bag.Num() == 0) Box->AddSlot().AutoHeight()[Txt(TEXT("Empty. Search crates, cabinets and safes."), 11, ColMuted, false, true)];
-	Box->AddSlot().AutoHeight().Padding(0.f, 10.f, 0.f, 0.f)[Txt(TEXT("Tab to close · H to heal"), 10, ColMuted)];
+	Box->AddSlot().AutoHeight().Padding(0.f, 10.f, 0.f, 0.f)[Txt(R->Bag.Contains(TEXT("light")) ? TEXT("Tab to close · H to heal · T weapon light") : TEXT("Tab to close · H to heal"), 10, ColMuted)];
 	return SidePanel(SNew(SScrollBox) + SScrollBox::Slot()[Box]);
 }

@@ -39,6 +39,8 @@ public:
 
 	void Reload();
 	void ToggleTorch();
+	bool HasLight() const { return Bag.Contains(TEXT("light")); }
+	bool bTorchOn = true;
 
 	// Lighting tuning, editable in DefaultGame.ini under [/Script/GraylightSalvage.GLSCharacter].
 	UPROPERTY(config) float TorchLumens = 220.f;

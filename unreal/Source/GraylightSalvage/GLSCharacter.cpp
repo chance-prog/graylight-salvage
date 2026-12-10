@@ -139,7 +139,8 @@ void AGLSCharacter::StartRaid(FName InGun, const TArray<FName>& Meds, const FVec
 		ViewModel->SetVisibility(false, true);
 		ActionT = GunArt ? PlayArms(GunArt->Equip, false) : 0.f;
 	}
-	Torch->SetVisibility(true);
+	bTorchOn = true; // the flashlight is a gun attachment now: lit only while a weapon light is in the backpack
+	Torch->SetVisibility(HasLight());
 	Camera->SetFieldOfView(BaseFov);
 	bInRaid = true;
 }
@@ -240,6 +241,8 @@ void AGLSCharacter::TickRaid(float Dt, const FGLSInput& In)
 		}
 	}
 
+	Torch->SetVisibility(bTorchOn && HasLight());
+
 	// Aim zoom.
 	const float TargetFov = bAim ? BaseFov * G->ZoomFov / 75.f : BaseFov;
 	Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView, TargetFov, Dt, 14.f));
@@ -321,7 +324,9 @@ void AGLSCharacter::Fire()
 
 void AGLSCharacter::ToggleTorch()
 {
-	if (bInRaid) Torch->ToggleVisibility();
+	if (!bInRaid) return;
+	if (!HasLight()) { Message(TEXT("No weapon light. Find one in the zone")); return; }
+	bTorchOn = !bTorchOn;
 }
 
 void AGLSCharacter::Reload()

@@ -67,6 +67,8 @@ namespace GLS
 
 	/** Rolls a loot table: "crate", "cabinet" or "safe". */
 	TArray<FName> Roll(FName Table);
+	/** Gear that mounts on your gun while it's in your backpack (the weapon light). */
+	bool IsAttachment(FName Id);
 	int32 ValueOf(const TArray<FName>& Ids);
 	FString Fmt(int32 Credits);
 	FString FmtTime(float Seconds);
