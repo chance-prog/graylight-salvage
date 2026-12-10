@@ -11,3 +11,6 @@ DerivedDataCache/
 *.suo
 *.xcworkspace
 *.code-workspace
+
+# Licensed Fab art packs are copied in locally, never committed.
+Content/MC_Environment/

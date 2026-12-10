@@ -81,6 +81,18 @@ namespace GLS
 	UStaticMesh* SphereMesh();
 	UStaticMesh* CylinderMesh();
 
+	/** Loads an art-pack mesh by object path. Returns null if the path is empty, the pack is off, or it isn't installed. */
+	UStaticMesh* PackMesh(const FString& Path);
+	UStaticMesh* PackMesh(const TArray<FString>& Paths, int32 Pick);
+
+	/**
+	 * Adds a pack mesh stretched to fill a box: BottomCenter is the box's floor center (relative to Parent),
+	 * SizeCm its size along the parent's X, Y and Z. The mesh is turned 90 degrees when its long side
+	 * doesn't match the box's. No collision: gameplay keeps using the plan's boxes.
+	 */
+	UStaticMeshComponent* AddFitted(AActor* Owner, USceneComponent* Parent, UStaticMesh* Mesh, const FVector& BottomCenter,
+		const FVector& SizeCm, float YawDeg = 0.f);
+
 	/** Adds a tinted mesh part. SizeCm is the final size in cm (the basic shapes are 100 cm). */
 	UStaticMeshComponent* AddPart(AActor* Owner, USceneComponent* Parent, UStaticMesh* Mesh, const FVector& RelLoc,
 		const FVector& SizeCm, const FLinearColor& Color, bool bCollide = false, const FRotator& RelRot = FRotator::ZeroRotator);

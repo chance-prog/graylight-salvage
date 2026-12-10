@@ -5,6 +5,7 @@
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "GLSArtSettings.h"
 
 namespace GLS
 {
@@ -169,6 +170,61 @@ namespace GLS
 			M->SetVectorParameterValue(TEXT("Color"), Color);
 			C->SetMaterial(0, M);
 		}
+		C->RegisterComponent();
+		Owner->AddInstanceComponent(C);
+		return C;
+	}
+
+	UStaticMesh* PackMesh(const FString& Path)
+	{
+		if (Path.IsEmpty() || !GetDefault<UGLSArtSettings>()->bUseArtPack) return nullptr;
+		return LoadObject<UStaticMesh>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+
+	UStaticMesh* PackMesh(const TArray<FString>& Paths, int32 Pick)
+	{
+		if (!Paths.Num()) return nullptr;
+		return PackMesh(Paths[FMath::Abs(Pick) % Paths.Num()]);
+	}
+
+	UStaticMeshComponent* AddFitted(AActor* Owner, USceneComponent* Parent, UStaticMesh* Mesh, const FVector& BottomCenter,
+		const FVector& SizeCm, float YawDeg)
+	{
+		if (!Mesh) return nullptr;
+		const FBox B = Mesh->GetBoundingBox();
+		FVector Ext = B.GetSize();
+		Ext.X = FMath::Max(Ext.X, 1.0);
+		Ext.Y = FMath::Max(Ext.Y, 1.0);
+		Ext.Z = FMath::Max(Ext.Z, 1.0);
+
+		// Line the mesh's long side up with the box's long side.
+		const bool bBoxLongX = SizeCm.X >= SizeCm.Y;
+		const bool bMeshLongX = Ext.X >= Ext.Y;
+		float Yaw = YawDeg;
+		FVector Scale;
+		if (bBoxLongX != bMeshLongX)
+		{
+			Yaw += 90.f;
+			Scale = FVector(SizeCm.Y / Ext.X, SizeCm.X / Ext.Y, SizeCm.Z / Ext.Z);
+		}
+		else
+		{
+			Scale = FVector(SizeCm.X / Ext.X, SizeCm.Y / Ext.Y, SizeCm.Z / Ext.Z);
+		}
+
+		// Put the scaled bounds' floor center on BottomCenter.
+		const FRotator Rot(0.f, Yaw, 0.f);
+		const FVector Pivot(B.GetCenter().X, B.GetCenter().Y, B.Min.Z);
+		const FVector Loc = BottomCenter - Rot.RotateVector(Pivot * Scale);
+
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(Owner);
+		C->SetMobility(EComponentMobility::Movable);
+		C->SetStaticMesh(Mesh);
+		C->SetupAttachment(Parent ? Parent : Owner->GetRootComponent());
+		C->SetRelativeLocationAndRotation(Loc, Rot);
+		C->SetRelativeScale3D(Scale);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetCanEverAffectNavigation(false);
 		C->RegisterComponent();
 		Owner->AddInstanceComponent(C);
 		return C;

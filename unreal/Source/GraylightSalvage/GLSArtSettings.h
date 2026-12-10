@@ -1,0 +1,45 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/Object.h"
+#include "GLSArtSettings.generated.h"
+
+/**
+ * Which art-pack meshes replace the placeholder cubes. Paths live in Config/DefaultGame.ini
+ * under [/Script/GraylightSalvage.GLSArtSettings], so they can be changed without recompiling.
+ * Any path that is empty or doesn't load falls back to the tinted cube, so the game still runs
+ * when the pack isn't in Content/ (it is too big for git).
+ */
+UCLASS(config = Game)
+class GRAYLIGHTSALVAGE_API UGLSArtSettings : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(config) bool bUseArtPack = true;
+
+	/** Wall pieces, one per ~SegmentLength cm of wall, stretched to fit. */
+	UPROPERTY(config) TArray<FString> Walls;
+	UPROPERTY(config) float WallSegmentLength = 400.f;
+
+	/** Floor tiles laid inside buildings. */
+	UPROPERTY(config) FString BuildingFloor;
+	UPROPERTY(config) float FloorTileSize = 400.f;
+
+	/** Cover, by the browser's four cover kinds. */
+	UPROPERTY(config) TArray<FString> CoverBarrier;
+	UPROPERTY(config) TArray<FString> CoverCrates;
+	UPROPERTY(config) TArray<FString> CoverContainer;
+	UPROPERTY(config) TArray<FString> CoverSandbag;
+
+	/** Loot containers. A "Top" piece shares its base's transform (lids authored in place). */
+	UPROPERTY(config) FString Crate;
+	UPROPERTY(config) FString CrateTop;
+	UPROPERTY(config) FString Cabinet;
+	UPROPERTY(config) FString Safe;
+	UPROPERTY(config) FString SafeTop;
+	UPROPERTY(config) FString Pile;
+
+	/** Extra props scattered for set dressing (no collision). */
+	UPROPERTY(config) TArray<FString> Dressing;
+};

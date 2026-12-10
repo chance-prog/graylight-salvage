@@ -5,6 +5,8 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "GLSArtSettings.h"
 #include "GLSData.h"
 
 using namespace GLS;
@@ -142,23 +144,97 @@ void AGLSLevelBuilder::BuildGeometry()
 {
 	USceneComponent* Root = GetRootComponent();
 	UStaticMesh* Cube = CubeMesh();
+	const UGLSArtSettings* Art = GetDefault<UGLSArtSettings>();
 	auto Box = [&](float X, float Y, float W, float H, float Z, float Ht, const FLinearColor& Col, bool bCollide)
 	{
-		AddPart(this, Root, Cube, FVector((X + W / 2) * S, (Y + H / 2) * S, Z + Ht / 2), FVector(W * S, H * S, Ht), Col, bCollide);
+		return AddPart(this, Root, Cube, FVector((X + W / 2) * S, (Y + H / 2) * S, Z + Ht / 2), FVector(W * S, H * S, Ht), Col, bCollide);
 	};
 
 	// Ground, roads, building floors.
 	Box(-200, -200, WW + 400, WH + 400, -20.f, 20.f, FLinearColor(0.022f, 0.026f, 0.018f), true);
 	for (const FGLSRect& R : Roads) Box(R.X, R.Y, R.W, R.H, 0.f, 1.f, FLinearColor(0.03f, 0.03f, 0.03f), false);
-	for (const FGLSRect& B : Buildings) Box(B.X, B.Y, B.W, B.H, 0.f, 2.f, FLinearColor(0.045f, 0.043f, 0.035f), false);
+	UStaticMesh* FloorMesh = PackMesh(Art->BuildingFloor);
+	for (const FGLSRect& B : Buildings)
+	{
+		if (!FloorMesh)
+		{
+			Box(B.X, B.Y, B.W, B.H, 0.f, 2.f, FLinearColor(0.045f, 0.043f, 0.035f), false);
+			continue;
+		}
+		// Tile the floor so textures keep their scale.
+		const float WCm = B.W * S, HCm = B.H * S;
+		const int32 NX = FMath::Max(1, FMath::RoundToInt(WCm / Art->FloorTileSize));
+		const int32 NY = FMath::Max(1, FMath::RoundToInt(HCm / Art->FloorTileSize));
+		for (int32 i = 0; i < NX; ++i)
+		{
+			for (int32 j = 0; j < NY; ++j)
+			{
+				const FVector Center(B.X * S + (i + .5f) * WCm / NX, B.Y * S + (j + .5f) * HCm / NY, 0.5f);
+				AddFitted(this, Root, FloorMesh, Center, FVector(WCm / NX, HCm / NY, 4.f));
+			}
+		}
+	}
 
-	// Walls and cover. Cover kinds: concrete barrier, crates, container, sandbags.
+	// Walls and cover. The plan boxes always provide collision (so gameplay matches the browser);
+	// when the art pack is installed they are hidden and pack meshes are stretched over them.
 	const FLinearColor CoverCol[4] = {FLinearColor(0.16f, 0.16f, 0.15f), FLinearColor(0.2f, 0.12f, 0.05f),
 		FLinearColor(0.07f, 0.12f, 0.15f), FLinearColor(0.17f, 0.15f, 0.09f)};
+	const TArray<FString>* CoverLists[4] = {&Art->CoverBarrier, &Art->CoverCrates, &Art->CoverContainer, &Art->CoverSandbag};
+	int32 Pick = 0;
 	for (const FGLSRect& W : Solid)
 	{
+		++Pick;
 		const bool bCover = W.Ht < WallH;
-		Box(W.X, W.Y, W.W, W.H, 0.f, W.Ht * S, bCover ? CoverCol[W.Kind % 4] : FLinearColor(0.11f, 0.11f, 0.1f), true);
+		UStaticMeshComponent* Col = Box(W.X, W.Y, W.W, W.H, 0.f, W.Ht * S, bCover ? CoverCol[W.Kind % 4] : FLinearColor(0.11f, 0.11f, 0.1f), true);
+
+		if (bCover)
+		{
+			UStaticMesh* M = PackMesh(*CoverLists[W.Kind % 4], Pick);
+			if (M && AddFitted(this, Root, M, FVector((W.X + W.W / 2) * S, (W.Y + W.H / 2) * S, 0.f), FVector(W.W * S, W.H * S, W.Ht * S)))
+			{
+				Col->SetVisibility(false);
+			}
+			continue;
+		}
+
+		// Walls: split into pieces about WallSegmentLength long.
+		if (!Art->Walls.Num() || !PackMesh(Art->Walls, 0)) continue;
+		const bool bAlongX = W.W >= W.H;
+		const float LenCm = (bAlongX ? W.W : W.H) * S;
+		const float ThickCm = (bAlongX ? W.H : W.W) * S;
+		const int32 N = FMath::Max(1, FMath::RoundToInt(LenCm / Art->WallSegmentLength));
+		bool bAny = false;
+		for (int32 i = 0; i < N; ++i)
+		{
+			const float Along = (i + .5f) * LenCm / N;
+			const FVector Center = bAlongX
+				? FVector(W.X * S + Along, (W.Y + W.H / 2) * S, 0.f)
+				: FVector((W.X + W.W / 2) * S, W.Y * S + Along, 0.f);
+			const FVector Size = bAlongX ? FVector(LenCm / N, ThickCm, W.Ht * S) : FVector(ThickCm, LenCm / N, W.Ht * S);
+			bAny |= AddFitted(this, Root, PackMesh(Art->Walls, Pick + i), Center, Size) != nullptr;
+		}
+		if (bAny) Col->SetVisibility(false);
+	}
+
+	// Set dressing in open ground: purely visual, placed only where the plan is clear.
+	if (Art->Dressing.Num())
+	{
+		FRandomStream R(4242);
+		int32 Placed = 0;
+		for (int32 i = 0; i < 400 && Placed < 40; ++i)
+		{
+			const float X = R.FRandRange(60.f, WW - 60.f), Y = R.FRandRange(60.f, WH - 60.f);
+			if (!IsClear(X, Y, 45.f)) continue;
+			bool bInBuilding = false;
+			for (const FGLSRect& B : Buildings) if (X > B.X && X < B.X + B.W && Y > B.Y && Y < B.Y + B.H) { bInBuilding = true; break; }
+			if (bInBuilding) continue;
+			if (UStaticMesh* M = PackMesh(Art->Dressing, R.RandRange(0, 1000)))
+			{
+				// Dressing keeps its authored size.
+				const FVector Ext = M->GetBoundingBox().GetSize();
+				if (AddFitted(this, Root, M, ToWorld(X, Y), Ext, R.FRandRange(0.f, 360.f))) ++Placed;
+			}
+		}
 	}
 
 	// Map boundary.

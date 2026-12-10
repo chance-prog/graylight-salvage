@@ -52,12 +52,17 @@ If the rebuild fails, right-click the `.uproject`, choose **Generate Visual Stud
 
 The project starts on the engine's empty `/Engine/Maps/Entry` map, and the game mode builds everything at runtime. If your editor can't find that map, use **File > New Level > Empty Level**, save it as `Content/Maps/Raid`, and then set it as the Editor Startup Map and Game Default Map in **Project Settings > Maps & Modes**. The game mode is already set project-wide.
 
+## Military Camp art pack (optional)
+
+The map can use meshes from the Fab "Military Camp" pack instead of grey boxes. The pack is licensed to you and is about 8 GB, so it isn't in git: copy its `MC_Environment` folder into `unreal/Content/`, or add it from Fab in the editor. Which mesh goes where is set in `Config/DefaultGame.ini` under `[/Script/GraylightSalvage.GLSArtSettings]`. Collision still comes from the plan's boxes, so gameplay is the same either way, and anything missing falls back to the cubes.
+
 ## Code map
 
 All code is in `Source/GraylightSalvage/`.
 
 | File | What it does |
 | --- | --- |
+| `GLSArtSettings` | Which art-pack meshes replace the cubes (read from `DefaultGame.ini`) |
 | `GLSData` | Items, guns, trader, loot tables and rarity colors, ported 1:1. Also holds the helpers that build meshes from basic shapes. |
 | `GLSLevelBuilder` | The seeded map (same mulberry32 RNG as the browser), walls, cover, spawn points, sun, sky and fog |
 | `GLSGameMode` | Hideout actions, deploy, the raid timer, extraction, loot actions and the end-of-raid summary |

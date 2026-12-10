@@ -1,6 +1,8 @@
 #include "GLSLootContainer.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "GLSArtSettings.h"
 #include "GLSData.h"
 
 AGLSLootContainer::AGLSLootContainer()
@@ -31,7 +33,29 @@ void AGLSLootContainer::Setup(FName InKind, const TArray<FName>& InItems, bool b
 		if (D.K != Kind) continue;
 		const FVector Size(D.X * S, D.Y * S, D.Z * S);
 		const bool bSolid = Kind != TEXT("pile");
-		AddPart(this, GetRootComponent(), CubeMesh(), FVector(0, 0, Size.Z / 2), Size, D.C, bSolid);
+		UStaticMeshComponent* Box = AddPart(this, GetRootComponent(), CubeMesh(), FVector(0, 0, Size.Z / 2), Size, D.C, bSolid);
+
+		// Art-pack version: the cube stays as the collision box, hidden under the pack mesh.
+		const UGLSArtSettings* Art = GetDefault<UGLSArtSettings>();
+		const FString& Path = Kind == TEXT("crate") ? Art->Crate : Kind == TEXT("cabinet") ? Art->Cabinet : Kind == TEXT("safe") ? Art->Safe : Art->Pile;
+		const FString& TopPath = Kind == TEXT("crate") ? Art->CrateTop : Kind == TEXT("safe") ? Art->SafeTop : FString();
+		if (UStaticMeshComponent* Base = AddFitted(this, GetRootComponent(), PackMesh(Path), FVector::ZeroVector, Size))
+		{
+			Box->SetVisibility(false);
+			if (UStaticMesh* Top = PackMesh(TopPath))
+			{
+				// Lids are authored in place over their base, so they share its transform.
+				UStaticMeshComponent* Lid = NewObject<UStaticMeshComponent>(this);
+				Lid->SetMobility(EComponentMobility::Movable);
+				Lid->SetStaticMesh(Top);
+				Lid->SetupAttachment(GetRootComponent());
+				Lid->SetRelativeTransform(Base->GetRelativeTransform());
+				Lid->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				Lid->RegisterComponent();
+				AddInstanceComponent(Lid);
+			}
+			break;
+		}
 		if (Kind == TEXT("crate"))
 		{
 			// Lid band so crates read as crates.
