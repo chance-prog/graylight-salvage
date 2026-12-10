@@ -479,6 +479,18 @@ bool AGLSCharacter::SetupArms()
 	GunMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 	Arms->SetVisibility(true, true);
 	CurrentLoop.Reset();
+
+	// Load this gun's animations, sounds and effects now (behind the deploy) rather than on first use mid-fight.
+	for (const FString* P : {&GunArt->Walk, &GunArt->Sprint, &GunArt->Fire, &GunArt->Reload, &GunArt->ReloadEmpty, &GunArt->Equip,
+		&GunArt->GunFire, &GunArt->GunReload, &GunArt->GunReloadEmpty})
+	{
+		LoadArt<UAnimationAsset>(*P);
+	}
+	LoadArt<USoundBase>(GunArt->ShotSound);
+	LoadArt<USoundBase>(GunArt->ReloadSound);
+	LoadArt<UParticleSystem>(GunArt->MuzzleFlash);
+	LoadArt<UParticleSystem>(Art->ImpactFX);
+	LoadArt<UParticleSystem>(Art->HitCharacterFX);
 	return true;
 }
 
