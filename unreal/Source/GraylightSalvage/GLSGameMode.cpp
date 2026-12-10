@@ -277,14 +277,15 @@ void AGLSGameMode::Deploy()
 	TArray<FVector2D> Inside = FarFrom(LevelBuilder->InsideSpots);
 	ShuffleArray(Outside);
 	ShuffleArray(Inside);
-	auto SpawnEnemy = [&](const FVector2D& At, bool bElite)
+	auto SpawnEnemy = [&](const FVector2D& At, bool bElite, bool bWalker = false)
 	{
 		const FVector2D Jit(FMath::FRandRange(-20.f, 20.f), FMath::FRandRange(-20.f, 20.f));
 		AGLSEnemy* E = GetWorld()->SpawnActor<AGLSEnemy>(AGLSEnemy::StaticClass(), FTransform(ToWorld(At.X + Jit.X, At.Y + Jit.Y, 92.f)), P);
-		E->Setup(bElite);
+		E->Setup(bElite, bWalker);
 		Enemies.Add(E);
 	};
-	for (int32 i = 0; i < FMath::Min(10, Outside.Num()); ++i) SpawnEnemy(Outside[i], false);
+	// Outside: 6 scavengers and 4 walkers; walkers are slow, melee only, and drawn in by gunfire.
+	for (int32 i = 0; i < FMath::Min(10, Outside.Num()); ++i) SpawnEnemy(Outside[i], false, i >= 6);
 	for (int32 i = 0; i < FMath::Min(6, Inside.Num()); ++i) SpawnEnemy(Inside[i], false);
 	TArray<FVector2D> EliteSpots = FarFrom(LevelBuilder->EliteSpots);
 	if (EliteSpots.Num()) SpawnEnemy(EliteSpots[FMath::RandRange(0, EliteSpots.Num() - 1)], true);
@@ -487,6 +488,14 @@ void AGLSGameMode::UseItem(int32 BagIndex)
 void AGLSGameMode::OnEnemyKilled(AGLSEnemy* Enemy)
 {
 	TArray<FName> Drop;
+	if (Enemy->bWalker)
+	{
+		// Walkers carry whatever they died with.
+		if (FMath::FRand() < .5f) Drop.Append(Roll(TEXT("crate")));
+		if (FMath::FRand() < .2f) Drop.Add(TEXT("band"));
+		SpawnContainer(ToPlan(Enemy->GetActorLocation()), TEXT("body"), Drop, false);
+		return;
+	}
 	if (Enemy->GunId != TEXT("pistol")) Drop.Add(Enemy->GunId);
 	Drop.Add(TEXT("ammo"));
 	if (FMath::FRand() < .55f) Drop.Append(Roll(TEXT("crate")));

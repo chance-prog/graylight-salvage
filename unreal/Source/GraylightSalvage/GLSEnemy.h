@@ -5,6 +5,8 @@
 #include "GLSEnemy.generated.h"
 
 class UCapsuleComponent;
+class USkeletalMeshComponent;
+class UStaticMeshComponent;
 class AGLSGameMode;
 
 UENUM()
@@ -23,7 +25,8 @@ class GRAYLIGHTSALVAGE_API AGLSEnemy : public APawn
 public:
 	AGLSEnemy();
 
-	void Setup(bool bInElite);
+	/** bWalker: a melee zombie instead of a shooter. */
+	void Setup(bool bInElite, bool bInWalker = false);
 	virtual void Tick(float Dt) override;
 
 	/** Damage from the player. Returns true if this shot killed it. */
@@ -36,14 +39,23 @@ public:
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCapsuleComponent> Capsule;
 	UPROPERTY() TObjectPtr<USceneComponent> Body;
+	/** Character art (see UGLSEnemyArt): hidden animation driver + visible mesh following its pose. */
+	UPROPERTY() TObjectPtr<USkeletalMeshComponent> Driver;
+	UPROPERTY() TObjectPtr<USkeletalMeshComponent> Visual;
+	UPROPERTY() TObjectPtr<UPrimitiveComponent> GunProp;
 
 	FName GunId;
 	bool bElite = false;
+	bool bWalker = false;
 	float Hp = 100.f;
 	float MaxHp = 100.f;
 
 private:
 	void Think(float Dt);
+	bool SetupArt();
+	/** Plays an animation on the driver; returns its length. */
+	float PlayAnim(const FString& Path, bool bLoop);
+	void UpdateLoop(float SpeedPlan);
 	void FireAtPlayer();
 	void Move(const FVector2D& Dir, float SpeedPlan, float Dt);
 	FVector2D PlanPos() const;
@@ -65,4 +77,8 @@ private:
 	float Fall = 0.f;
 	int32 Mag = 0;
 	int32 Burst = 3;
+	bool bArt = false;
+	float ActionT = 0.f;
+	FString CurrentLoop;
+	float AttackHitT = 0.f;
 };

@@ -9,6 +9,11 @@
 #include "GLSGameMode.h"
 #include "GLSLevelBuilder.h"
 #include "GLSWeaponArt.h"
+#include "GLSEnemyArt.h"
+#include "Animation/AnimSequenceBase.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 
@@ -43,17 +48,33 @@ FVector2D AGLSEnemy::PlanPos() const
 	return ToPlan(GetActorLocation());
 }
 
-void AGLSEnemy::Setup(bool bInElite)
+template <typename T>
+static T* LoadEnemyArt(const FString& Path)
+{
+	return Path.IsEmpty() ? nullptr : LoadObject<T>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+}
+
+static const FString& PickOne(const TArray<FString>& L)
+{
+	static const FString Empty;
+	return L.Num() ? L[FMath::RandRange(0, L.Num() - 1)] : Empty;
+}
+
+void AGLSEnemy::Setup(bool bInElite, bool bInWalker)
 {
 	bElite = bInElite;
+	bWalker = bInWalker && !bInElite;
 	static const FName Pool[] = {TEXT("smg"), TEXT("smg"), TEXT("pistol"), TEXT("rifle")};
-	GunId = bElite ? FName(TEXT("dmr")) : Pool[FMath::RandRange(0, 3)];
-	MaxHp = Hp = bElite ? 170.f : FMath::RoundToFloat(FMath::FRandRange(70.f, 100.f));
+	GunId = bElite ? FName(TEXT("dmr")) : bWalker ? FName(TEXT("pistol")) : Pool[FMath::RandRange(0, 3)];
+	MaxHp = Hp = bElite ? 170.f : bWalker ? 120.f : FMath::RoundToFloat(FMath::FRandRange(70.f, 100.f));
 	Mag = Gun(GunId)->Mag;
 	Home = PlanPos();
 	Angle = FMath::FRand() * 2.f * PI;
 	Wait = FMath::FRand() * 3.f;
 	SetActorRotation(FRotator(0, FMath::RadiansToDegrees(Angle), 0));
+
+	bArt = SetupArt();
+	if (bArt) return;
 
 	// Placeholder body: legs, torso, vest, head, helmet, arms and gun, built from cubes and spheres.
 	const FLinearColor Cloth = bElite ? FLinearColor(0.045f, 0.05f, 0.06f) : FLinearColor(0.19f, 0.065f, 0.045f);
@@ -75,8 +96,100 @@ void AGLSEnemy::Setup(bool bInElite)
 	P(SphereMesh(), 16, 16, 12, 0, 0, 55, Helm);
 	P(CubeMesh(), 15, 15, 2.5f, 0, 0, 54, Band);
 	P(CubeMesh(), 16, 5, 5, 7, 8, 41, Cloth);
-	const float GL = Gun(GunId)->Length;
-	P(CubeMesh(), GL + 10, 3, 4, (GL + 10) / 2 + 6, 5, 42, FLinearColor(0.008f, 0.008f, 0.008f));
+	if (!bWalker)
+	{
+		const float GL = Gun(GunId)->Length;
+		P(CubeMesh(), GL + 10, 3, 4, (GL + 10) / 2 + 6, 5, 42, FLinearColor(0.008f, 0.008f, 0.008f));
+	}
+}
+
+bool AGLSEnemy::SetupArt()
+{
+	const UGLSEnemyArt* Art = GetDefault<UGLSEnemyArt>();
+	if (!Art->bUseEnemyArt) return false;
+	USkeletalMesh* DriverAsset = LoadEnemyArt<USkeletalMesh>(Art->DriverMesh);
+	const FString& MeshPath = bWalker ? PickOne(Art->WalkerMeshes) : (bElite && !Art->EliteMesh.IsEmpty()) ? Art->EliteMesh : PickOne(Art->SoldierMeshes);
+	USkeletalMesh* VisualAsset = LoadEnemyArt<USkeletalMesh>(MeshPath);
+	const FString& IdlePath = bWalker ? Art->WalkerIdle : Art->SoldierIdle;
+	if (!DriverAsset || !VisualAsset || !LoadEnemyArt<UAnimationAsset>(IdlePath))
+	{
+		return false;
+	}
+
+	// The driver plays the animations; it is never drawn but must keep evaluating its pose.
+	Driver = NewObject<USkeletalMeshComponent>(this);
+	Driver->SetupAttachment(Capsule);
+	Driver->SetSkeletalMeshAsset(DriverAsset);
+	Driver->SetRelativeLocationAndRotation(Art->MeshOffset, Art->MeshRotation);
+	Driver->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Driver->SetVisibility(false);
+	Driver->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	Driver->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	Driver->RegisterComponent();
+	AddInstanceComponent(Driver);
+
+	Visual = NewObject<USkeletalMeshComponent>(this);
+	Visual->SetupAttachment(Driver);
+	Visual->SetSkeletalMeshAsset(VisualAsset);
+	Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Visual->SetVisibility(true);
+	Visual->SetLeaderPoseComponent(Driver);
+	Visual->RegisterComponent();
+	AddInstanceComponent(Visual);
+
+	if (!bWalker)
+	{
+		if (UStaticMesh* SM = LoadEnemyArt<UStaticMesh>(Art->SoldierGun))
+		{
+			UStaticMeshComponent* G = NewObject<UStaticMeshComponent>(this);
+			G->SetStaticMesh(SM);
+			GunProp = G;
+		}
+		else if (USkeletalMesh* SK = LoadEnemyArt<USkeletalMesh>(Art->SoldierGun))
+		{
+			USkeletalMeshComponent* G = NewObject<USkeletalMeshComponent>(this);
+			G->SetSkeletalMeshAsset(SK);
+			GunProp = G;
+		}
+		if (GunProp)
+		{
+			GunProp->SetupAttachment(Driver, Art->GunSocket);
+			GunProp->SetRelativeLocationAndRotation(Art->GunOffset, Art->GunRotation);
+			GunProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			GunProp->RegisterComponent();
+			AddInstanceComponent(GunProp);
+		}
+	}
+
+	PlayAnim(IdlePath, true);
+	CurrentLoop = IdlePath;
+	return true;
+}
+
+float AGLSEnemy::PlayAnim(const FString& Path, bool bLoop)
+{
+	if (!Driver) return 0.f;
+	UAnimationAsset* A = LoadEnemyArt<UAnimationAsset>(Path);
+	if (!A) return 0.f;
+	Driver->PlayAnimation(A, bLoop);
+	CurrentLoop.Reset();
+	const UAnimSequenceBase* Seq = Cast<UAnimSequenceBase>(A);
+	return Seq ? Seq->GetPlayLength() : 0.f;
+}
+
+void AGLSEnemy::UpdateLoop(float SpeedPlan)
+{
+	if (!bArt || ActionT > 0.f) return;
+	const UGLSEnemyArt* Art = GetDefault<UGLSEnemyArt>();
+	const FString& Idle = bWalker ? Art->WalkerIdle : Art->SoldierIdle;
+	const FString& Walk = bWalker ? Art->WalkerWalk : Art->SoldierWalk;
+	const FString& Run = bWalker ? Art->WalkerRun : Art->SoldierRun;
+	const FString& Want = SpeedPlan > 100.f && !Run.IsEmpty() ? Run : SpeedPlan > 5.f && !Walk.IsEmpty() ? Walk : Idle;
+	if (Want != CurrentLoop)
+	{
+		PlayAnim(Want, true);
+		CurrentLoop = Want;
+	}
 }
 
 bool AGLSEnemy::IsHeadshot(const FVector& ImpactPoint) const
@@ -96,6 +209,11 @@ bool AGLSEnemy::TakeHit(float Damage, const FVector& FromWorld)
 		Lost = 0.f;
 	}
 	React = FMath::Max(React, .3f);
+	if (bArt)
+	{
+		const UGLSEnemyArt* Art = GetDefault<UGLSEnemyArt>();
+		ActionT = PlayAnim(PickOne(Hp <= 0.f ? Art->Deaths : Art->HitReacts), false) * .8f;
+	}
 	if (Hp <= 0.f)
 	{
 		Hp = 0.f;
@@ -117,9 +235,10 @@ void AGLSEnemy::Alert(const FVector2D& NearPlan)
 void AGLSEnemy::Tick(float Dt)
 {
 	Super::Tick(Dt);
+	ActionT -= Dt;
 	if (IsDead())
 	{
-		if (Fall < 1.f)
+		if (!bArt && Fall < 1.f)
 		{
 			Fall = FMath::Min(1.f, Fall + Dt * 3.5f);
 			Body->SetRelativeRotation(FRotator(0, 0, Fall * 90.f));
@@ -154,7 +273,7 @@ void AGLSEnemy::Think(float Dt)
 		bVis = !GetWorld()->LineTraceSingleByChannel(Hit, Eye, To, ECC_Visibility, Q) || Hit.GetActor() == Player;
 	}
 	const float ToPlayer = FMath::Atan2(Delta.Y, Delta.X);
-	const bool bSee = bVis && D < (bElite ? 900.f : 650.f) &&
+	const bool bSee = bVis && D < (bElite ? 900.f : bWalker ? 600.f : 650.f) &&
 		(State != EGLSEnemyState::Patrol || FMath::Abs(AngDiff(ToPlayer, Angle)) < 1.2f || D < 170.f);
 
 	Cool -= Dt;
@@ -162,7 +281,29 @@ void AGLSEnemy::Think(float Dt)
 	FVector2D Mv(0, 0);
 	float Spd = 70.f;
 
-	if (bSee)
+	// A walker's swing lands a moment after the attack starts, if the player is still in reach.
+	if (AttackHitT > 0.f)
+	{
+		AttackHitT -= Dt;
+		if (AttackHitT <= 0.f && D < 80.f) Player->ApplyHit(18.f, GetActorLocation());
+	}
+
+	if (bSee && bWalker)
+	{
+		// Walkers shamble at you and swing when close. You can outrun them at a walk.
+		State = EGLSEnemyState::Fight;
+		LastKnown = PP;
+		Lost = 0.f;
+		Angle = Turn(Angle, ToPlayer, 6.f * Dt);
+		if (D > 48.f) { Mv = Delta / D; Spd = 130.f; }
+		if (D < 64.f && Cool <= 0.f)
+		{
+			Cool = 1.4f;
+			AttackHitT = .45f;
+			if (bArt) ActionT = PlayAnim(PickOne(GetDefault<UGLSEnemyArt>()->WalkerAttacks), false) * .9f;
+		}
+	}
+	else if (bSee)
 	{
 		if (State != EGLSEnemyState::Fight) { State = EGLSEnemyState::Fight; React = FMath::Min(React, .2f); }
 		LastKnown = PP;
@@ -182,6 +323,7 @@ void AGLSEnemy::Think(float Dt)
 			if (Mag > 0)
 			{
 				FireAtPlayer();
+				if (bArt) ActionT = FMath::Min(PlayAnim(GetDefault<UGLSEnemyArt>()->SoldierFire, false), .25f);
 				--Mag;
 				Cool = 1.f / GD->Rate * (GD->bAuto ? 1.6f : 2.f);
 				if (--Burst <= 0)
@@ -194,6 +336,7 @@ void AGLSEnemy::Think(float Dt)
 			{
 				Mag = GD->Mag;
 				Cool = GD->Reload + .4f;
+				if (bArt) ActionT = PlayAnim(GetDefault<UGLSEnemyArt>()->SoldierReload, false);
 			}
 		}
 	}
@@ -214,7 +357,7 @@ void AGLSEnemy::Think(float Dt)
 			Angle += Dt * 1.6f;
 			if (Lost > 4.f) { State = EGLSEnemyState::Patrol; bHasTarget = false; }
 		}
-		Spd = 120.f;
+		Spd = bWalker ? 100.f : 120.f;
 	}
 	else
 	{
@@ -244,7 +387,9 @@ void AGLSEnemy::Think(float Dt)
 		}
 	}
 
+	if (bWalker && State == EGLSEnemyState::Patrol) Spd = 45.f;
 	Move(Mv, Spd, Dt);
+	UpdateLoop(Mv.Size() * Spd);
 	SetActorRotation(FRotator(0, FMath::RadiansToDegrees(Angle), 0));
 }
 
