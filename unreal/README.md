@@ -30,6 +30,7 @@ The same loop and numbers as the browser version:
 | F | Take all |
 | Tab or I | Backpack |
 | H | Heal |
+| T | Flashlight on or off |
 | P or Esc | Pause (in the editor, Esc stops Play, so use P) |
 
 ## Open and build it

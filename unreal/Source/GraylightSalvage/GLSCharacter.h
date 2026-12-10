@@ -24,7 +24,7 @@ struct FGLSInput
 };
 
 /** The raider: first-person camera, flashlight, a placeholder gun viewmodel, and all raid state. */
-UCLASS()
+UCLASS(config = Game)
 class GRAYLIGHTSALVAGE_API AGLSCharacter : public ACharacter
 {
 	GENERATED_BODY()
@@ -38,6 +38,13 @@ public:
 	void TickRaid(float Dt, const FGLSInput& In);
 
 	void Reload();
+	void ToggleTorch();
+
+	// Lighting tuning, editable in DefaultGame.ini under [/Script/GraylightSalvage.GLSCharacter].
+	UPROPERTY(config) float TorchLumens = 220.f;
+	UPROPERTY(config) float TorchRange = 1800.f;
+	UPROPERTY(config) float ExposureBias = -0.5f;
+	UPROPERTY(config) float BloomIntensity = 0.15f;
 	void Heal(FName Specific = NAME_None);
 	void ApplyHit(float Damage, const FVector& FromWorld);
 	void Message(const FString& Text, float Seconds = 1.2f);

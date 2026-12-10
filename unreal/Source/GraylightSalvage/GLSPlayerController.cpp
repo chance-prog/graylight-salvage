@@ -194,6 +194,7 @@ void AGLSPlayerController::HandleRaidInput(float Dt)
 	if (WasInputKeyJustPressed(EKeys::Tab) || WasInputKeyJustPressed(EKeys::I)) G->ToggleInventory();
 	if (WasInputKeyJustPressed(EKeys::R)) R->Reload();
 	if (WasInputKeyJustPressed(EKeys::H)) R->Heal();
+	if (WasInputKeyJustPressed(EKeys::T)) R->ToggleTorch();
 
 	// Mouse look, slowed while zoomed.
 	if (!bPanel)

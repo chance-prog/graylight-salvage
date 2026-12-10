@@ -49,11 +49,12 @@ AGLSCharacter::AGLSCharacter()
 	Torch->SetupAttachment(Camera);
 	Torch->SetRelativeLocation(FVector(10.f, 15.f, -10.f));
 	Torch->SetIntensityUnits(ELightUnits::Lumens);
-	Torch->SetIntensity(2500.f);
+	Torch->SetIntensity(220.f);
 	Torch->SetLightColor(FLinearColor(1.f, 0.94f, 0.82f));
-	Torch->SetAttenuationRadius(2400.f);
-	Torch->SetInnerConeAngle(10.f);
-	Torch->SetOuterConeAngle(26.f);
+	Torch->SetAttenuationRadius(1800.f);
+	Torch->SetInnerConeAngle(8.f);
+	Torch->SetOuterConeAngle(30.f);
+	Torch->SetSourceRadius(4.f);
 
 	ViewModel = CreateDefaultSubobject<USceneComponent>(TEXT("ViewModel"));
 	ViewModel->SetupAttachment(Camera);
@@ -88,6 +89,24 @@ AGLSGameMode* AGLSCharacter::GM() const
 void AGLSCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Config values are loaded after the constructor, so apply them here.
+	Torch->SetIntensity(TorchLumens);
+	Torch->SetAttenuationRadius(TorchRange);
+
+	// Keep auto exposure from over-brightening the dusk scene (which made the flashlight blow out).
+	FPostProcessSettings& PP = Camera->PostProcessSettings;
+	PP.bOverride_AutoExposureBias = true;
+	PP.AutoExposureBias = ExposureBias;
+	PP.bOverride_AutoExposureSpeedUp = true;
+	PP.AutoExposureSpeedUp = 1.5f;
+	PP.bOverride_AutoExposureSpeedDown = true;
+	PP.AutoExposureSpeedDown = 1.5f;
+	PP.bOverride_BloomIntensity = true;
+	PP.BloomIntensity = BloomIntensity;
+	PP.bOverride_LensFlareIntensity = true;
+	PP.LensFlareIntensity = 0.f;
+
 	StopRaid();
 }
 
@@ -298,6 +317,11 @@ void AGLSCharacter::Fire()
 	KickBack = 2.5f;
 
 	if (AGLSGameMode* M = GM()) M->OnGunshot(GetActorLocation());
+}
+
+void AGLSCharacter::ToggleTorch()
+{
+	if (bInRaid) Torch->ToggleVisibility();
 }
 
 void AGLSCharacter::Reload()
