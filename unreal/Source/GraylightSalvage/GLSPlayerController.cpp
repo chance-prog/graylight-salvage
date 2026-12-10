@@ -46,9 +46,9 @@ namespace
 		return FCoreStyle::Get().GetBrush("WhiteBrush");
 	}
 
-	TSharedRef<SWidget> Txt(const FString& S, int32 Size, const FLinearColor& C, bool bBold = false, bool bWrap = false)
+	TSharedRef<SWidget> Txt(const FString& Str, int32 Size, const FLinearColor& C, bool bBold = false, bool bWrap = false)
 	{
-		return SNew(STextBlock).Text(FText::FromString(S)).Font(Font(Size, bBold)).ColorAndOpacity(FSlateColor(C)).AutoWrapText(bWrap);
+		return SNew(STextBlock).Text(FText::FromString(Str)).Font(Font(Size, bBold)).ColorAndOpacity(FSlateColor(C)).AutoWrapText(bWrap);
 	}
 
 	TSharedRef<SWidget> Btn(const FString& Label, TFunction<void()> OnClick, bool bEnabled = true, const FLinearColor& Col = ColBtn, int32 Size = 12)

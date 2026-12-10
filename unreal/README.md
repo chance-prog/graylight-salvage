@@ -36,13 +36,13 @@ The same loop and numbers as the browser version:
 
 You need:
 
-- **Unreal Engine 5.4 or newer** from the Epic Games Launcher.
+- **Unreal Engine 5.4 or newer (tested building on 5.8)** from the Epic Games Launcher.
 - **A C++ compiler.** On Windows, that's Visual Studio 2022 with the "Game development with C++" workload, including the Windows SDK and the "Unreal Engine installer" component. On a Mac, it's Xcode.
 
 Steps:
 
 1. Copy or clone this `unreal` folder somewhere outside OneDrive or iCloud. A short path such as `C:\Games\GraylightSalvage` works best.
-2. If your engine is newer than 5.4, right-click `GraylightSalvage.uproject` and choose **Switch Unreal Engine version**, then pick yours.
+2. If your engine is not 5.8, right-click `GraylightSalvage.uproject` and choose **Switch Unreal Engine version**, then pick yours.
 3. Double-click `GraylightSalvage.uproject`. When it says the modules are missing or built with a different engine version and asks to rebuild them, click **Yes**. The first build takes a few minutes.
 4. When the editor opens, press **Play**. You should see the hideout over a slow fly-over of the zone. Click **Deploy to the zone**, then click in the viewport to capture the mouse.
 

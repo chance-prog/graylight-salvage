@@ -79,7 +79,6 @@ private:
 	float KickBack = 0.f;
 	float Bob = 0.f;
 	float AimAlpha = 0.f;
-	float AimAlpha = 0.f;
 	bool bTriggerUsed = false;
 	bool bAim = false;
 	bool bSprint = false;
