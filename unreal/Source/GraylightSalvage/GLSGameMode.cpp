@@ -99,10 +99,12 @@ void AGLSGameMode::TickShots(float Dt)
 		return;
 	}
 	const FVector& P = ShotPos[ShotIndex];
-	if (ShotT < .1f)
+	if (ShotT <= 2.f)
 	{
+		// Hold the pose every frame until the shot. z >= 1000 is an absolute height (tower decks, overviews);
+		// otherwise it's above the floor found by tracing down from just above it (keep it under ~110 indoors).
 		const FVector2D Plan(P.X, P.Y);
-		const FVector At = ToWorld(Plan.X, Plan.Y, FloorZ(Plan, P.Z + 200.f) + P.Z);
+		const FVector At = ToWorld(Plan.X, Plan.Y, P.Z >= 1000.f ? P.Z : FloorZ(Plan, P.Z + 200.f) + P.Z);
 		Raider->SetActorLocation(At, false, nullptr, ETeleportType::TeleportPhysics);
 		Raider->GetCharacterMovement()->DisableMovement();
 		if (AController* C = Raider->GetController()) C->SetControlRotation(ShotRot[ShotIndex]);

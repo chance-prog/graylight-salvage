@@ -47,6 +47,7 @@ public:
 	UPROPERTY(config) bool bUseMeshCollision = true;
 	/** Watchtower ladder, in the tower mesh's frame (cm from its footprint center): foot, platform floor height,
 	 *  and the direction you step off onto the platform. TowerPlatformZ 0 = climb the plan box instead. */
+	UPROPERTY(config) bool bTowerHasStairs = true;
 	UPROPERTY(config) FVector TowerLadderFoot = FVector::ZeroVector;
 	UPROPERTY(config) float TowerPlatformZ = 0.f;
 	UPROPERTY(config) FVector TowerLadderExit = FVector(0.f, -1.f, 0.f);

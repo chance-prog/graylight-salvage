@@ -796,6 +796,8 @@ void AGLSLevelBuilder::AddTowerLadder(const FGLSRect& W, const UStaticMeshCompon
 	// (in the tower mesh's own frame); with the placeholder box, it climbs the box's south face.
 	const UGLSArtSettings* Art = GetDefault<UGLSArtSettings>();
 	const FVector Center((W.X + W.W / 2) * S, (W.Y + W.H / 2) * S, 0.f);
+	// The Military Camp tower has a real switchback stair up to its deck, so it needs no ladder.
+	if (Tower && Art->bTowerHasStairs) return;
 	FGLSLadder L;
 	if (Tower && Art->TowerPlatformZ > 0.f)
 	{
