@@ -1,6 +1,7 @@
 #include "GLSLevelBuilder.h"
 
 #include "Components/DirectionalLightComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -10,6 +11,13 @@
 #include "GLSData.h"
 
 using namespace GLS;
+
+static const TArray<FString>& WallsFor(const UGLSArtSettings* Art, int32 Kind)
+{
+	if (Kind == 1 && Art->HangarWalls.Num()) return Art->HangarWalls;
+	if (Kind == 2 && Art->HouseWalls.Num()) return Art->HouseWalls;
+	return Art->Walls;
+}
 
 AGLSLevelBuilder::AGLSLevelBuilder()
 {
@@ -40,6 +48,7 @@ bool AGLSLevelBuilder::IsClear(float X, float Y, float M) const
 void AGLSLevelBuilder::Build()
 {
 	GenPlan();
+	FitPlanToArt();
 	BuildGeometry();
 	BuildLighting();
 }
@@ -52,17 +61,19 @@ void AGLSLevelBuilder::GenPlan()
 	//  South-west: barracks rows (close quarters). South-east: motor pool and container maze.
 	//  HESCO perimeter with a main gate, a west breach and an east road gap. Four extracts.
 	Seed = 7331;
-	Spawns = {FVector2D(320, 560), FVector2D(4480, 1100), FVector2D(380, 3300), FVector2D(3700, 2560)};
+	Spawns = {FVector2D(320, 560), FVector2D(4480, 1100), FVector2D(300, 4250), FVector2D(3700, 2560)};
 	ExtractDefs = {
 		{FVector2D(4560, 230), TEXT("Runway end")},
 		{FVector2D(2400, 3440), TEXT("Main gate")},
 		{FVector2D(140, 1780), TEXT("West breach")},
-		{FVector2D(4660, 2900), TEXT("East road")}};
+		{FVector2D(2400, 4790), TEXT("Village road")}};
 	Roads = {
 		FGLSRect{0, 110, WW, 210},         // runway
 		FGLSRect{280, 320, 4240, 480},     // apron
 		FGLSRect{2300, 800, 200, 2720},    // main avenue to the gate
-		FGLSRect{80, 1700, 4640, 160}};    // cross road
+		FGLSRect{80, 1700, 4640, 160},     // cross road
+		FGLSRect{2300, 3520, 200, 1380},   // gate road through the village
+		FGLSRect{80, 4140, 4640, 240}};    // village street (6 m)
 
 	auto Solid1 = [this](float X, float Y, float W, float H, float Ht, int32 Kind, bool bWall)
 	{
@@ -104,14 +115,14 @@ void AGLSLevelBuilder::GenPlan()
 	// --- Perimeter (HESCO) with gaps at the gates ----------------------------------------------
 	const float P = 40.f, PT = 36.f, PH = 90.f;
 	Cov(P, P, WW - 2 * P, PT, EGLSCover::Hesco, PH);                          // north (behind the runway)
-	Cov(P, WH - P - PT, 2300 - P, PT, EGLSCover::Hesco, PH);                  // south, west of the main gate
-	Cov(2500, WH - P - PT, WW - P - 2500, PT, EGLSCover::Hesco, PH);          // south, east of the main gate
+	Cov(P, BaseH - P - PT, 2300 - P, PT, EGLSCover::Hesco, PH);                  // south, west of the main gate
+	Cov(2500, BaseH - P - PT, WW - P - 2500, PT, EGLSCover::Hesco, PH);          // south, east of the main gate
 	Cov(P, P, PT, 1700 - P, EGLSCover::Hesco, PH);                            // west, north of the breach
-	Cov(P, 1860, PT, WH - P - 1860, EGLSCover::Hesco, PH);                    // west, south of the breach
+	Cov(P, 1860, PT, BaseH - P - 1860, EGLSCover::Hesco, PH);                    // west, south of the breach
 	Cov(WW - P - PT, P, PT, 2800 - P, EGLSCover::Hesco, PH);                  // east, north of the road gap
-	Cov(WW - P - PT, 3000, PT, WH - P - 3000, EGLSCover::Hesco, PH);          // east, south of the road gap
+	Cov(WW - P - PT, 3000, PT, BaseH - P - 3000, EGLSCover::Hesco, PH);          // east, south of the road gap
 	// Watchtowers on the corners.
-	for (const FVector2D& T : {FVector2D(120, 400), FVector2D(4620, 400), FVector2D(120, 3420), FVector2D(4620, 3420)})
+	for (const FVector2D& T : {FVector2D(120, 400), FVector2D(4620, 400), FVector2D(120, BaseH - 180), FVector2D(4620, BaseH - 180)})
 	{
 		Cov(T.X - 35, T.Y - 35, 70, 70, EGLSCover::Tower, 330);
 	}
@@ -163,7 +174,7 @@ void AGLSLevelBuilder::GenPlan()
 	{
 		for (int32 r = 0; r < 2; ++r)
 		{
-			const float X = 3300 + c * 340, Y = 1340 + r * 200;
+			const float X = 3300 + c * 340, Y = 1340 + r * 220;
 			Cov(X, Y, 200, 120, EGLSCover::Tent, 110);
 			Loot(X + 100, Y + 145, TEXT("crate"));
 		}
@@ -202,9 +213,9 @@ void AGLSLevelBuilder::GenPlan()
 	// --- Motor pool: vehicle rows and a garage ------------------------------------------------
 	for (int32 r = 0; r < 2; ++r)
 	{
-		for (int32 c = 0; c < 4; ++c)
+		for (int32 c = 0; c < 3; ++c)
 		{
-			Cov(2700 + c * 240, 2020 + r * 260, 170, 82, EGLSCover::Vehicle, 95);
+			Cov(2700 + c * 340, 2020 + r * 300, 170, 82, EGLSCover::Vehicle, 95);
 		}
 	}
 	Building(3760, 2000, 380, 280, TEXT("ws"), 160, 150, 0);
@@ -232,6 +243,42 @@ void AGLSLevelBuilder::GenPlan()
 	Cov(2340, 3150, 120, 36, EGLSCover::Barrier, 44);
 	Outside(2400, 3000);
 
+	// --- Village south of the main gate: two rows of houses on a street ----------------------
+	//  Each house is 9 x 7 m with a front door on the street, a back door on half of them, and an
+	//  inner wall splitting a front room from a back room. Roofed (Kind 2), so fights inside are
+	//  close and dark. Loot: a cabinet in every house, a crate in most, a safe in a few.
+	{
+		const float HW = 360, HH = 280, Door = 80;
+		const float Xs[] = {260, 760, 1260, 1760, 2740, 3240, 3740, 4240};
+		for (int32 Row = 0; Row < 2; ++Row)
+		{
+			const float Y = Row == 0 ? 3800.f : 4420.f;
+			for (int32 i = 0; i < 8; ++i)
+			{
+				const float X = Xs[i];
+				const int32 H = Row * 8 + i;
+				// Row 0 faces south onto the street, row 1 faces north.
+				FString Doors = Row == 0 ? TEXT("s") : TEXT("n");
+				if (H % 2 == 0) Doors += Row == 0 ? TEXT("n") : TEXT("s");
+				if (H % 3 == 0) Doors += TEXT("e");
+				Building(X, Y, HW, HH, *Doors, Door, WallH, 2);
+				// Inner wall across the house with a doorway, front room on the street side.
+				const float InnerY = Row == 0 ? Y + 120 : Y + HH - 120 - WallT;
+				HWall(X, InnerY, HW, Door, WallH, 2);
+				const float BackY = Row == 0 ? Y + 50 : Y + HH - 50;
+				const float FrontY = Row == 0 ? Y + HH - 50 : Y + 50;
+				Loot(X + HW - 50, BackY, TEXT("cabinet"));
+				if (H % 4 != 3) Loot(X + 60, FrontY, TEXT("crate"));
+				if (H % 5 == 1) Loot(X + 60, BackY, TEXT("safe"));
+				if (H % 3 == 1) Inside(X + HW / 2, BackY);
+			}
+		}
+		// Cars and barriers along the street for cover.
+		for (const float X : {620.f, 1620.f, 3100.f, 4100.f}) Cov(X, 4160, 170, 82, EGLSCover::Vehicle, 95);
+		for (const float X : {1100.f, 2000.f, 2900.f, 3600.f}) Cov(X, 4300, 110, 34, EGLSCover::Barrier, 44);
+		Outside(1000, 4250); Outside(2400, 4100); Outside(3500, 4250);
+	}
+
 	// --- Scattered barriers and crates along the roads (seeded) -------------------------------
 	for (int32 i = 0; i < 400 && Cover.Num() < 110; ++i)
 	{
@@ -239,7 +286,7 @@ void AGLSLevelBuilder::GenPlan()
 		float W = bCrates ? 50 + Rand() * 40 : 90 + Rand() * 40;
 		float H = bCrates ? 50 + Rand() * 40 : 34;
 		if (Rand() < .5f) Swap(W, H);
-		const float X = 150 + Rand() * (WW - 300), Y = 900 + Rand() * (WH - 1100);
+		const float X = 150 + Rand() * (WW - 300), Y = 900 + Rand() * (BaseH - 1100);
 		const float Cx = X + W / 2, Cy = Y + H / 2;
 		if (!IsClear(Cx, Cy, FMath::Max(W, H) / 2 + 70)) continue;
 		bool bBlocked = false;
@@ -250,6 +297,84 @@ void AGLSLevelBuilder::GenPlan()
 		Cov(X, Y, W, H, bCrates ? EGLSCover::Crates : EGLSCover::Barrier, bCrates ? 70 + Rand() * 20 : 44);
 	}
 
+	EnemySpots = InsideSpots;
+	EnemySpots.Append(OutsideSpots);
+}
+
+void AGLSLevelBuilder::FitPlanToArt()
+{
+	// The browser plan sized every box by hand. With real meshes, that stretched vehicles, tents and
+	// towers out of shape and made walls the wrong height next to the player. Here each box takes its
+	// mesh's authored size (uniform scale 1) instead, keeping its center, so collision still matches
+	// what you see. Long runs (HESCO lines) keep their length and take the mesh's thickness and height.
+	const UGLSArtSettings* Art = GetDefault<UGLSArtSettings>();
+	const TArray<FString>* CoverLists[EGLSCover::Count] = {&Art->CoverBarrier, &Art->CoverCrates, &Art->CoverContainer, &Art->CoverSandbag,
+		&Art->CoverVehicle, &Art->CoverTent, &Art->CoverTower, &Art->CoverHesco};
+	int32 Pick = 0;
+	for (FGLSRect& W : Solid)
+	{
+		++Pick;
+		if (W.bWall)
+		{
+			// Walls keep their footprint (doors and rooms depend on it) but take the wall piece's real height.
+			const TArray<FString>& WallList = WallsFor(Art, W.Kind);
+			if (UStaticMesh* M = WallList.Num() ? PackMesh(WallList, 0) : nullptr)
+			{
+				W.Ht = FMath::Max(M->GetBoundingBox().GetSize().Z / S, 60.f);
+			}
+			continue;
+		}
+		const int32 CK = FMath::Clamp(W.Kind, 0, EGLSCover::Count - 1);
+		UStaticMesh* M = PackMesh(*CoverLists[CK], Pick);
+		if (!M) continue;
+		const FVector Ext = M->GetBoundingBox().GetSize() / S; // plan px
+		const float NatLong = FMath::Max(FMath::Max(Ext.X, Ext.Y), 4.0), NatShort = FMath::Max(FMath::Min(Ext.X, Ext.Y), 4.0);
+		const bool bAlongX = W.W >= W.H;
+		const float Long = bAlongX ? W.W : W.H;
+		const float Cx = W.X + W.W / 2, Cy = W.Y + W.H / 2;
+		float NewLong, NewShort;
+		float NewHt = FMath::Max(Ext.Z, 10.0);
+		if (Long > NatLong * 1.6f)
+		{
+			NewLong = Long; // a tiled run
+			NewShort = NatShort;
+		}
+		else
+		{
+			NewLong = NatLong;
+			NewShort = NatShort;
+		}
+		W.W = bAlongX ? NewLong : NewShort;
+		W.H = bAlongX ? NewShort : NewLong;
+		W.Ht = NewHt;
+		W.X = Cx - W.W / 2;
+		W.Y = Cy - W.H / 2;
+	}
+	Cover.Reset();
+	for (const FGLSRect& R : Solid) if (!R.bWall) Cover.Add(R);
+
+	// A box that grew may now cover a loot or spawn point next to it: nudge those points out.
+	auto PushOut = [this](FVector2D& P, float M)
+	{
+		for (int32 Pass = 0; Pass < 4; ++Pass)
+		{
+			bool bMoved = false;
+			for (const FGLSRect& B : Cover)
+			{
+				if (P.X <= B.X - M || P.X >= B.X + B.W + M || P.Y <= B.Y - M || P.Y >= B.Y + B.H + M) continue;
+				const float L = P.X - (B.X - M), R = (B.X + B.W + M) - P.X, T = P.Y - (B.Y - M), D = (B.Y + B.H + M) - P.Y;
+				const float Min = FMath::Min(FMath::Min(L, R), FMath::Min(T, D));
+				if (Min == L) P.X -= L; else if (Min == R) P.X += R; else if (Min == T) P.Y -= T; else P.Y += D;
+				bMoved = true;
+			}
+			if (!bMoved) break;
+		}
+	};
+	for (FGLSSpot& Sp : LootSpots) PushOut(Sp.P, 24.f);
+	for (FVector2D& P : Spawns) PushOut(P, 30.f);
+	for (FVector2D& P : InsideSpots) PushOut(P, 20.f);
+	for (FVector2D& P : OutsideSpots) PushOut(P, 20.f);
+	for (FVector2D& P : EliteSpots) PushOut(P, 20.f);
 	EnemySpots = InsideSpots;
 	EnemySpots.Append(OutsideSpots);
 }
@@ -333,7 +458,7 @@ void AGLSLevelBuilder::BuildGeometry()
 		}
 
 		// Walls: split into pieces about WallSegmentLength long. Hangars use their own wall pieces.
-		const TArray<FString>& WallList = (W.Kind == 1 && Art->HangarWalls.Num()) ? Art->HangarWalls : Art->Walls;
+		const TArray<FString>& WallList = WallsFor(Art, W.Kind);
 		if (!WallList.Num() || !PackMesh(WallList, 0)) continue;
 		const bool bAlongX = W.W >= W.H;
 		const float LenCm = (bAlongX ? W.W : W.H) * S;
@@ -350,6 +475,33 @@ void AGLSLevelBuilder::BuildGeometry()
 			bAny |= AddFitted(this, Root, PackMesh(WallList, Pick + i), Center, Size) != nullptr;
 		}
 		if (bAny) Col->SetVisibility(false);
+	}
+
+	// House roofs (with collision, so rooftops aren't reachable from inside) and a dim light in each.
+	{
+		const TArray<FString>& HouseList = WallsFor(Art, 2);
+		UStaticMesh* HouseWall = HouseList.Num() ? PackMesh(HouseList, 0) : nullptr;
+		const float RoofZ = HouseWall ? FMath::Max(HouseWall->GetBoundingBox().GetSize().Z, 150.0) : WallH * S;
+		UStaticMesh* RoofMesh = PackMesh(Art->HouseRoof);
+		for (const FGLSRect& B : Buildings)
+		{
+			if (B.Kind != 2) continue;
+			UStaticMeshComponent* Slab = Box(B.X - 6, B.Y - 6, B.W + 12, B.H + 12, RoofZ, 20.f, FLinearColor(0.12f, 0.1f, 0.08f), true);
+			if (RoofMesh && AddFitted(this, Root, RoofMesh, FVector((B.X + B.W / 2) * S, (B.Y + B.H / 2) * S, RoofZ), FVector((B.W + 12) * S, (B.H + 12) * S, 20.f)))
+			{
+				Slab->SetVisibility(false);
+			}
+			UPointLightComponent* L = NewObject<UPointLightComponent>(this);
+			L->SetupAttachment(Root);
+			L->SetRelativeLocation(FVector((B.X + B.W / 2) * S, (B.Y + B.H / 2) * S, RoofZ - 40.f));
+			L->SetIntensityUnits(ELightUnits::Lumens);
+			L->SetIntensity(120.f);
+			L->SetAttenuationRadius(FMath::Max(B.W, B.H) * S * 0.8f);
+			L->SetLightColor(FLinearColor(1.f, 0.8f, 0.55f));
+			L->SetCastShadows(false);
+			L->RegisterComponent();
+			AddInstanceComponent(L);
+		}
 	}
 
 	// Set dressing in open ground: purely visual, placed only where the plan is clear.

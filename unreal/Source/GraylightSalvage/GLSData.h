@@ -13,7 +13,8 @@ namespace GLS
 {
 	constexpr float S = 2.5f;              // plan px -> Unreal cm
 	constexpr float WW = 4800.f;           // map width (plan px): 120 m
-	constexpr float WH = 3600.f;           // map height (plan px): 90 m
+	constexpr float WH = 4900.f;           // map height (plan px): 122.5 m (base 90 m + village)
+	constexpr float BaseH = 3600.f;        // the walled airbase; the village lies south of it
 	constexpr float WallT = 14.f;          // wall thickness
 	constexpr float DoorW = 78.f;          // door gap
 	constexpr float WallH = 110.f;         // wall height

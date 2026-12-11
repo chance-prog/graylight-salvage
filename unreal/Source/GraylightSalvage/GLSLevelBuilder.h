@@ -8,7 +8,7 @@
 struct FGLSRect
 {
 	float X = 0, Y = 0, W = 0, H = 0, Ht = 0;
-	/** Walls: 0 building, 1 hangar. Cover: see EGLSCover. */
+	/** Walls: 0 building, 1 hangar, 2 house (roofed). Cover: see EGLSCover. */
 	int32 Kind = 0;
 	bool bWall = false;
 };
@@ -63,6 +63,8 @@ public:
 
 private:
 	void GenPlan();
+	/** Resize the plan's cover and walls to the art meshes' real sizes, so nothing is stretched. */
+	void FitPlanToArt();
 	void BuildGeometry();
 	void BuildLighting();
 
