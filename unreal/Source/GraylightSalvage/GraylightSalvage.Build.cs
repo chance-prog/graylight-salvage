@@ -8,7 +8,7 @@ public class GraylightSalvage : ModuleRules
 
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
-			"Core", "CoreUObject", "Engine", "InputCore", "Slate", "SlateCore"
+			"Core", "CoreUObject", "Engine", "InputCore", "Slate", "SlateCore", "Json"
 		});
 	}
 }

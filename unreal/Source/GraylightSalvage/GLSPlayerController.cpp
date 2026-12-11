@@ -215,6 +215,7 @@ void AGLSPlayerController::HandleRaidInput(float Dt)
 	In.bFire = IsInputKeyDown(EKeys::LeftMouseButton);
 	In.bAim = IsInputKeyDown(EKeys::RightMouseButton);
 	In.bSprint = IsInputKeyDown(EKeys::LeftShift);
+	In.bJump = IsInputKeyDown(EKeys::SpaceBar);
 	In.bBlocked = bPanel;
 	R->TickRaid(Dt, In);
 }

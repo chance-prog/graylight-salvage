@@ -20,3 +20,5 @@ Content/Characters/
 Content/QuantumCharacter/
 Content/Urban_Nomad/
 Content/ResidentialHouses/
+# Generated on the PC from the ResidentialHouses pack (paths + transforms of licensed art).
+Data/Houses.json

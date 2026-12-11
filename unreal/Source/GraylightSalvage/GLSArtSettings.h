@@ -43,6 +43,14 @@ public:
 	UPROPERTY(config) FString HouseRoof;
 	UPROPERTY(config) FString HouseFloor;
 
+	/** Use each art mesh's own collision (when it has any) instead of the plan's box. */
+	UPROPERTY(config) bool bUseMeshCollision = true;
+	/** Watchtower ladder, in the tower mesh's frame (cm from its footprint center): foot, platform floor height,
+	 *  and the direction you step off onto the platform. TowerPlatformZ 0 = climb the plan box instead. */
+	UPROPERTY(config) FVector TowerLadderFoot = FVector::ZeroVector;
+	UPROPERTY(config) float TowerPlatformZ = 0.f;
+	UPROPERTY(config) FVector TowerLadderExit = FVector(0.f, -1.f, 0.f);
+
 	/** Loot containers. A "Top" piece shares its base's transform (lids authored in place). */
 	UPROPERTY(config) FString Crate;
 	UPROPERTY(config) FString CrateTop;

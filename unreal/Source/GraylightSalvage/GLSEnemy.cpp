@@ -431,6 +431,11 @@ void AGLSEnemy::Move(const FVector2D& Dir, float SpeedPlan, float Dt)
 
 	const FVector Start = GetActorLocation();
 	const FVector Step(Dir.X * SpeedPlan * S * Dt, Dir.Y * SpeedPlan * S * Dt, 0.f);
+	// Step up (porches, stairs), move, then settle back onto the floor, like a character's walk.
+	const float StepUp = 45.f;
+	FHitResult UpHit;
+	AddActorWorldOffset(FVector(0, 0, StepUp), true, &UpHit);
+	const float Raised = GetActorLocation().Z - Start.Z;
 	FHitResult Hit;
 	AddActorWorldOffset(Step, true, &Hit);
 	if (Hit.bBlockingHit)
@@ -440,6 +445,9 @@ void AGLSEnemy::Move(const FVector2D& Dir, float SpeedPlan, float Dt)
 		Rest.Z = 0.f;
 		AddActorWorldOffset(Rest, true);
 	}
+	// Down by what we rose plus a little, so enemies follow the ground and drop off ledges gradually.
+	FHitResult DownHit;
+	AddActorWorldOffset(FVector(0, 0, -(Raised + 60.f)), true, &DownHit);
 	const float Moved = FVector::Dist2D(Start, GetActorLocation()) / S;
 	if (Moved < Want * .3f) Stuck += Dt; else Stuck = FMath::Max(0.f, Stuck - Dt);
 	if (Stuck > .7f)

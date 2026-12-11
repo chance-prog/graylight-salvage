@@ -17,6 +17,7 @@
 #include "GLSData.h"
 #include "GLSEnemy.h"
 #include "GLSGameMode.h"
+#include "GLSLevelBuilder.h"
 #include "GLSWeaponArt.h"
 
 using namespace GLS;
@@ -79,6 +80,10 @@ AGLSCharacter::AGLSCharacter()
 	Move->BrakingDecelerationWalking = 3000.f;
 	Move->GroundFriction = 10.f;
 	Move->MaxAcceleration = 3500.f;
+	Move->JumpZVelocity = 430.f;   // about a 1 m hop: over sandbags and low barriers
+	Move->AirControl = 0.35f;
+	Move->MaxStepHeight = 50.f;
+	Move->SetWalkableFloorAngle(50.f);
 }
 
 AGLSGameMode* AGLSCharacter::GM() const
@@ -211,8 +216,13 @@ void AGLSCharacter::TickRaid(float Dt, const FGLSInput& In)
 	const float Speed = HealT > 0.f ? 90.f : bAim ? 110.f : bSprint ? 265.f : 175.f;
 	GetCharacterMovement()->MaxWalkSpeed = Speed * S;
 	const FRotator YawRot(0.f, GetControlRotation().Yaw, 0.f);
-	AddMovementInput(FRotationMatrix(YawRot).GetUnitAxis(EAxis::X), In.Forward);
-	AddMovementInput(FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y), In.Right);
+	if (!UpdateLadder(Dt, In))
+	{
+		AddMovementInput(FRotationMatrix(YawRot).GetUnitAxis(EAxis::X), In.Forward);
+		AddMovementInput(FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y), In.Right);
+		if (In.bJump && !In.bBlocked && HealT <= 0.f) Jump();
+		else StopJumping();
+	}
 	bMoving = GetVelocity().Size2D() > 25.f;
 	if (bMoving) Bob += Dt * (bSprint ? 14.f : 10.f);
 
@@ -575,4 +585,66 @@ FVector AGLSCharacter::MuzzleLocation() const
 	}
 	const float L = Gun(GunId)->Length * 1.3f;
 	return ViewModel->GetComponentTransform().TransformPosition(FVector(L - 2.f, 0.f, 1.f));
+}
+
+bool AGLSCharacter::UpdateLadder(float Dt, const FGLSInput& In)
+{
+	const AGLSGameMode* M = GM();
+	const AGLSLevelBuilder* L = M ? M->GetLevelBuilder() : nullptr;
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	const float Half = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector Pos = GetActorLocation();
+	const float FeetZ = Pos.Z - Half;
+	const FVector View = FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector();
+
+	const FGLSLadder* At = nullptr;
+	if (L)
+	{
+		for (const FGLSLadder& Ld : L->Ladders)
+		{
+			if (FVector::Dist2D(Pos, Ld.Bottom) < Ld.Radius && FeetZ > Ld.Bottom.Z - 30.f && FeetZ < Ld.TopZ + 30.f) { At = &Ld; break; }
+		}
+	}
+	if (!At)
+	{
+		if (bOnLadder) { bOnLadder = false; Move->SetMovementMode(MOVE_Falling); }
+		return false;
+	}
+
+	// Start climbing by pushing forward while facing the ladder (the platform side).
+	const bool bFacing = FVector::DotProduct(View, At->Exit) > 0.3f;
+	if (!bOnLadder)
+	{
+		if (!(In.Forward > 0.f && bFacing)) return false;
+		bOnLadder = true;
+		Move->SetMovementMode(MOVE_Flying);
+	}
+
+	// Up with W, down with S; Space jumps off backwards.
+	if (In.bJump)
+	{
+		bOnLadder = false;
+		Move->SetMovementMode(MOVE_Falling);
+		LaunchCharacter(-At->Exit * 250.f + FVector(0, 0, 200.f), true, true);
+		return true;
+	}
+	const float Climb = (bFacing ? In.Forward : -In.Forward) * 240.f;
+	// Hold the climber on the ladder line.
+	const FVector ToLine = FVector(At->Bottom.X - Pos.X, At->Bottom.Y - Pos.Y, 0.f);
+	Move->Velocity = FVector(ToLine.X * 4.f, ToLine.Y * 4.f, Climb);
+
+	if (FeetZ >= At->TopZ + 2.f && Climb > 0.f)
+	{
+		// Step off onto the platform.
+		bOnLadder = false;
+		SetActorLocation(FVector(Pos.X, Pos.Y, At->TopZ + Half + 5.f) + At->Exit * 90.f, false, nullptr, ETeleportType::TeleportPhysics);
+		Move->Velocity = FVector::ZeroVector;
+		Move->SetMovementMode(MOVE_Walking);
+	}
+	else if (Climb < 0.f && FeetZ <= At->Bottom.Z + 3.f)
+	{
+		bOnLadder = false;
+		Move->SetMovementMode(MOVE_Walking);
+	}
+	return true;
 }

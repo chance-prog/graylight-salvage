@@ -2,11 +2,18 @@
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Dom/JsonObject.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "GLSArtSettings.h"
 #include "GLSData.h"
 
@@ -61,19 +68,22 @@ void AGLSLevelBuilder::GenPlan()
 	//  South-west: barracks rows (close quarters). South-east: motor pool and container maze.
 	//  HESCO perimeter with a main gate, a west breach and an east road gap. Four extracts.
 	Seed = 7331;
-	Spawns = {FVector2D(320, 560), FVector2D(4480, 1100), FVector2D(300, 4250), FVector2D(3700, 2560)};
+	const float VillageStreetY = 5300.f;
+	Spawns = {FVector2D(320, 560), FVector2D(4480, 1100), FVector2D(150, VillageStreetY + 130), FVector2D(3700, 2560), FVector2D(WW - 300, 1800)};
 	ExtractDefs = {
 		{FVector2D(4560, 230), TEXT("Runway end")},
 		{FVector2D(2400, 3440), TEXT("Main gate")},
 		{FVector2D(140, 1780), TEXT("West breach")},
-		{FVector2D(2400, 4790), TEXT("Village road")}};
+		{FVector2D(2400, WH - 120), TEXT("Village road")},
+		{FVector2D(WW - 120, 600), TEXT("East desert")}};
 	Roads = {
-		FGLSRect{0, 110, WW, 210},         // runway
+		FGLSRect{0, 110, BaseW, 210},         // runway
 		FGLSRect{280, 320, 4240, 480},     // apron
 		FGLSRect{2300, 800, 200, 2720},    // main avenue to the gate
 		FGLSRect{80, 1700, 4640, 160},     // cross road
-		FGLSRect{2300, 3520, 200, 1380},   // gate road through the village
-		FGLSRect{80, 4140, 4640, 240}};    // village street (6 m)
+		FGLSRect{2300, 3520, 200, WH - 3520},           // gate road south through the village
+		FGLSRect{0, VillageStreetY, WW, 260},           // village street (6.5 m)
+		FGLSRect{BaseW - 80, 2800, WW - BaseW + 80, 200}}; // east road out of the base into the desert
 
 	auto Solid1 = [this](float X, float Y, float W, float H, float Ht, int32 Kind, bool bWall)
 	{
@@ -114,16 +124,16 @@ void AGLSLevelBuilder::GenPlan()
 
 	// --- Perimeter (HESCO) with gaps at the gates ----------------------------------------------
 	const float P = 40.f, PT = 36.f, PH = 90.f;
-	Cov(P, P, WW - 2 * P, PT, EGLSCover::Hesco, PH);                          // north (behind the runway)
+	Cov(P, P, BaseW - 2 * P, PT, EGLSCover::Hesco, PH);                          // north (behind the runway)
 	Cov(P, BaseH - P - PT, 2300 - P, PT, EGLSCover::Hesco, PH);                  // south, west of the main gate
-	Cov(2500, BaseH - P - PT, WW - P - 2500, PT, EGLSCover::Hesco, PH);          // south, east of the main gate
+	Cov(2500, BaseH - P - PT, BaseW - P - 2500, PT, EGLSCover::Hesco, PH);          // south, east of the main gate
 	Cov(P, P, PT, 1700 - P, EGLSCover::Hesco, PH);                            // west, north of the breach
 	Cov(P, 1860, PT, BaseH - P - 1860, EGLSCover::Hesco, PH);                    // west, south of the breach
-	Cov(WW - P - PT, P, PT, 2800 - P, EGLSCover::Hesco, PH);                  // east, north of the road gap
-	Cov(WW - P - PT, 3000, PT, BaseH - P - 3000, EGLSCover::Hesco, PH);          // east, south of the road gap
+	Cov(BaseW - P - PT, P, PT, 2800 - P, EGLSCover::Hesco, PH);                  // east, north of the road gap
+	Cov(BaseW - P - PT, 3000, PT, BaseH - P - 3000, EGLSCover::Hesco, PH);          // east, south of the road gap
 	// Watchtowers on the corners.
 	// The tower is 7.3 m square and 17 m tall, so it stands inside the wall, clear of the runway.
-	for (const FVector2D& T : {FVector2D(240, 960), FVector2D(4560, 960), FVector2D(240, BaseH - 240), FVector2D(4560, BaseH - 240)})
+	for (const FVector2D& T : {FVector2D(240, 960), FVector2D(BaseW - 240, 960), FVector2D(240, BaseH - 240), FVector2D(BaseW - 240, BaseH - 240)})
 	{
 		Cov(T.X - 35, T.Y - 35, 70, 70, EGLSCover::Tower, 330);
 	}
@@ -242,40 +252,10 @@ void AGLSLevelBuilder::GenPlan()
 	Cov(2340, 3150, 120, 36, EGLSCover::Barrier, 44);
 	Outside(2400, 3000);
 
-	// --- Village south of the main gate: two rows of houses on a street ----------------------
-	//  Each house is 9 x 7 m with a front door on the street, a back door on half of them, and an
-	//  inner wall splitting a front room from a back room. Roofed (Kind 2), so fights inside are
-	//  close and dark. Loot: a cabinet in every house, a crate in most, a safe in a few.
+	// --- Village south of the main gate: the art pack's real houses on a street ---------------
+	if (LoadHouses())
 	{
-		const float HW = 360, HH = 280, Door = 80;
-		const float Xs[] = {260, 760, 1260, 1760, 2740, 3240, 3740, 4240};
-		for (int32 Row = 0; Row < 2; ++Row)
-		{
-			const float Y = Row == 0 ? 3800.f : 4420.f;
-			for (int32 i = 0; i < 8; ++i)
-			{
-				const float X = Xs[i];
-				const int32 H = Row * 8 + i;
-				// Row 0 faces south onto the street, row 1 faces north.
-				FString Doors = Row == 0 ? TEXT("s") : TEXT("n");
-				if (H % 2 == 0) Doors += Row == 0 ? TEXT("n") : TEXT("s");
-				if (H % 3 == 0) Doors += TEXT("e");
-				Building(X, Y, HW, HH, *Doors, Door, WallH, 2);
-				// Inner wall across the house with a doorway, front room on the street side.
-				const float InnerY = Row == 0 ? Y + 120 : Y + HH - 120 - WallT;
-				HWall(X, InnerY, HW, Door, WallH, 2);
-				const float BackY = Row == 0 ? Y + 50 : Y + HH - 50;
-				const float FrontY = Row == 0 ? Y + HH - 50 : Y + 50;
-				Loot(X + HW - 50, BackY, TEXT("cabinet"));
-				if (H % 4 != 3) Loot(X + 60, FrontY, TEXT("crate"));
-				if (H % 5 == 1) Loot(X + 60, BackY, TEXT("safe"));
-				if (H % 3 == 1) Inside(X + HW / 2, BackY);
-			}
-		}
-		// Cars and barriers along the street for cover.
-		for (const float X : {620.f, 1620.f, 3100.f, 4100.f}) Cov(X, 4160, 170, 82, EGLSCover::Vehicle, 95);
-		for (const float X : {1100.f, 2000.f, 2900.f, 3600.f}) Cov(X, 4300, 110, 34, EGLSCover::Barrier, 44);
-		Outside(1000, 4250); Outside(2400, 4100); Outside(3500, 4250);
+		PlaceVillage(VillageStreetY);
 	}
 
 	// --- Scattered barriers and crates along the roads (seeded) -------------------------------
@@ -285,7 +265,7 @@ void AGLSLevelBuilder::GenPlan()
 		float W = bCrates ? 50 + Rand() * 40 : 90 + Rand() * 40;
 		float H = bCrates ? 50 + Rand() * 40 : 34;
 		if (Rand() < .5f) Swap(W, H);
-		const float X = 150 + Rand() * (WW - 300), Y = 900 + Rand() * (BaseH - 1100);
+		const float X = 150 + Rand() * (BaseW - 300), Y = 900 + Rand() * (BaseH - 1100);
 		const float Cx = X + W / 2, Cy = Y + H / 2;
 		if (!IsClear(Cx, Cy, FMath::Max(W, H) / 2 + 70)) continue;
 		bool bBlocked = false;
@@ -313,6 +293,7 @@ void AGLSLevelBuilder::FitPlanToArt()
 	for (FGLSRect& W : Solid)
 	{
 		++Pick;
+		if (W.bVirtual) continue;
 		if (W.bWall)
 		{
 			// Walls keep their footprint (doors and rooms depend on it) but take the wall piece's real height.
@@ -396,8 +377,10 @@ void AGLSLevelBuilder::BuildGeometry()
 	for (float X = 100.f; X < WW - 100.f; X += 260.f) Box(X, 211.f, 130.f, 8.f, 0.f, 1.5f, FLinearColor(0.7f, 0.65f, 0.5f), false);
 	UStaticMesh* BaseFloorMesh = PackMesh(Art->BuildingFloor);
 	UStaticMesh* HouseFloorMesh = PackMesh(Art->HouseFloor);
+	BuildHouses();
 	for (const FGLSRect& B : Buildings)
 	{
+		if (B.Kind == 3) continue; // pack houses bring their own floors
 		UStaticMesh* FloorMesh = (B.Kind == 2 && HouseFloorMesh) ? HouseFloorMesh : BaseFloorMesh;
 		if (!FloorMesh)
 		{
@@ -431,6 +414,7 @@ void AGLSLevelBuilder::BuildGeometry()
 	for (const FGLSRect& W : Solid)
 	{
 		++Pick;
+		if (W.bVirtual) continue;
 		const bool bCover = !W.bWall;
 		const int32 CK = FMath::Clamp(W.Kind, 0, EGLSCover::Count - 1);
 		UStaticMeshComponent* Col = Box(W.X, W.Y, W.W, W.H, 0.f, W.Ht * S, bCover ? CoverCol[CK] : FLinearColor(0.11f, 0.11f, 0.1f), true);
@@ -446,7 +430,7 @@ void AGLSLevelBuilder::BuildGeometry()
 			const float LenCm = (bAlongX ? W.W : W.H) * S;
 			const float ThickCm = (bAlongX ? W.H : W.W) * S;
 			const int32 N = FMath::Clamp(FMath::RoundToInt(LenCm / Natural), 1, 200);
-			bool bAny = false;
+			TArray<UStaticMeshComponent*> Pieces;
 			for (int32 i = 0; i < N; ++i)
 			{
 				const float Along = (i + .5f) * LenCm / N;
@@ -454,9 +438,24 @@ void AGLSLevelBuilder::BuildGeometry()
 					? FVector(W.X * S + Along, (W.Y + W.H / 2) * S, 0.f)
 					: FVector((W.X + W.W / 2) * S, W.Y * S + Along, 0.f);
 				const FVector Size = bAlongX ? FVector(LenCm / N, ThickCm, W.Ht * S) : FVector(ThickCm, LenCm / N, W.Ht * S);
-				bAny |= AddFitted(this, Root, N > 1 ? PackMesh(*CoverLists[CK], Pick + i) : M, Center, Size) != nullptr;
+				if (UStaticMeshComponent* Piece = AddFitted(this, Root, N > 1 ? PackMesh(*CoverLists[CK], Pick + i) : M, Center, Size)) Pieces.Add(Piece);
 			}
-			if (bAny) Col->SetVisibility(false);
+			if (!Pieces.Num()) { if (CK == EGLSCover::Tower) AddTowerLadder(W, nullptr); continue; }
+			Col->SetVisibility(false);
+			// Use the art's own collision when every piece has some: you can walk around the real shape,
+			// climb onto it and stand on it (tower platforms). Otherwise keep the plan box.
+			bool bAllCollide = Art->bUseMeshCollision;
+			for (UStaticMeshComponent* Piece : Pieces)
+			{
+				const UBodySetup* BS = Piece->GetStaticMesh()->GetBodySetup();
+				if (!BS || BS->AggGeom.GetElementCount() == 0) bAllCollide = false;
+			}
+			if (bAllCollide)
+			{
+				Col->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				for (UStaticMeshComponent* Piece : Pieces) Piece->SetCollisionProfileName(TEXT("BlockAll"));
+			}
+			if (CK == EGLSCover::Tower) AddTowerLadder(W, Pieces[0]);
 			continue;
 		}
 
@@ -589,4 +588,228 @@ void AGLSLevelBuilder::BuildLighting()
 	Fog->SetFogHeightFalloff(0.25f);
 	Fog->RegisterComponent();
 	AddInstanceComponent(Fog);
+}
+
+// --- Real houses from the art pack ------------------------------------------------------------
+
+static FVector JsonVec(const TSharedPtr<FJsonObject>& O, const TCHAR* Field, const FVector& Default = FVector::ZeroVector)
+{
+	const TArray<TSharedPtr<FJsonValue>>* A = nullptr;
+	if (!O->TryGetArrayField(Field, A) || A->Num() < 3) return Default;
+	return FVector((*A)[0]->AsNumber(), (*A)[1]->AsNumber(), (*A)[2]->AsNumber());
+}
+
+bool AGLSLevelBuilder::LoadHouses()
+{
+	HouseDefs.Reset();
+	FString Text;
+	const FString Path = FPaths::ProjectDir() / TEXT("Data/Houses.json");
+	if (!FFileHelper::LoadFileToString(Text, *Path))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("GLS: %s not found; no village houses"), *Path);
+		return false;
+	}
+	TSharedPtr<FJsonObject> Root;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root.IsValid()) return false;
+	const TArray<TSharedPtr<FJsonValue>>* Houses = nullptr;
+	if (!Root->TryGetArrayField(TEXT("houses"), Houses)) return false;
+
+	for (const TSharedPtr<FJsonValue>& HV : *Houses)
+	{
+		const TSharedPtr<FJsonObject> H = HV->AsObject();
+		if (!H) continue;
+		FGLSHouseDef D;
+		D.Name = H->GetStringField(TEXT("name"));
+		D.Bounds = FBox(JsonVec(H, TEXT("bounds_min")), JsonVec(H, TEXT("bounds_max")));
+		const TArray<TSharedPtr<FJsonValue>>* A = nullptr;
+		if (H->TryGetArrayField(TEXT("doors"), A))
+		{
+			for (const auto& V : *A)
+			{
+				const auto& E = V->AsArray();
+				if (E.Num() >= 2) D.Doors.Add(FVector(E[0]->AsNumber(), E[1]->AsNumber(), E.Num() > 2 ? E[2]->AsNumber() : 0.0));
+			}
+		}
+		if (H->TryGetArrayField(TEXT("parts"), A))
+		{
+			for (const auto& V : *A)
+			{
+				const TSharedPtr<FJsonObject> P = V->AsObject();
+				if (!P) continue;
+				bool bDoor = false;
+				P->TryGetBoolField(TEXT("door"), bDoor);
+				if (bDoor) continue; // leave doorways open
+				const FVector R = JsonVec(P, TEXT("rot"));
+				FGLSHousePart Part;
+				Part.Mesh = P->GetStringField(TEXT("mesh"));
+				Part.T = FTransform(FRotator(R.X, R.Y, R.Z), JsonVec(P, TEXT("loc")), JsonVec(P, TEXT("scale"), FVector::OneVector));
+				D.Parts.Add(Part);
+			}
+		}
+		if (H->TryGetArrayField(TEXT("spots"), A))
+		{
+			for (const auto& V : *A)
+			{
+				const auto& E = V->AsArray();
+				if (E.Num() >= 3) D.Spots.Add(FVector(E[0]->AsNumber(), E[1]->AsNumber(), E[2]->AsNumber()));
+			}
+		}
+		if (H->TryGetArrayField(TEXT("walls2d"), A))
+		{
+			for (const auto& V : *A)
+			{
+				const auto& E = V->AsArray();
+				if (E.Num() >= 4) D.Walls2D.Add(FBox2D(FVector2D(E[0]->AsNumber(), E[1]->AsNumber()), FVector2D(E[2]->AsNumber(), E[3]->AsNumber())));
+			}
+		}
+		if (D.Parts.Num() && D.Bounds.IsValid) HouseDefs.Add(MoveTemp(D));
+	}
+	UE_LOG(LogTemp, Log, TEXT("GLS: loaded %d houses from %s"), HouseDefs.Num(), *Path);
+	return HouseDefs.Num() > 0;
+}
+
+void AGLSLevelBuilder::PlaceVillage(float StreetY)
+{
+	// Two rows of houses facing a 6.5 m street, front doors toward it, 3.5 m front yards and gaps
+	// of 7–10 m between houses. The gate road runs north-south through the middle.
+	const float Yard = 140.f, StreetH = 260.f, Gap = 300.f;
+	const float RoadX0 = 2250.f, RoadX1 = 2550.f;
+	float Cursor[2] = {150.f, 150.f};
+	const float Edge[2] = {StreetY - Yard, StreetY + StreetH + Yard}; // row 0 above the street (faces +Y), row 1 below (faces -Y)
+
+	auto Bounds2D = [](const FTransform& T, const FBox& B)
+	{
+		FBox2D Out(ForceInit);
+		for (int32 c = 0; c < 4; ++c)
+		{
+			const FVector P = T.TransformPosition(FVector(c & 1 ? B.Max.X : B.Min.X, c & 2 ? B.Max.Y : B.Min.Y, 0.f));
+			Out += FVector2D(P.X, P.Y);
+		}
+		return Out;
+	};
+
+	for (int32 h = 0; h < HouseDefs.Num(); ++h)
+	{
+		const FGLSHouseDef& D = HouseDefs[h];
+		// The front door's side of the bounds is the side that should face the street.
+		FVector2D Out(0.f, -1.f);
+		if (D.Doors.Num())
+		{
+			const FVector Dr = D.Doors[0];
+			const float L = Dr.X - D.Bounds.Min.X, R = D.Bounds.Max.X - Dr.X, T = Dr.Y - D.Bounds.Min.Y, B = D.Bounds.Max.Y - Dr.Y;
+			const float M = FMath::Min(FMath::Min(L, R), FMath::Min(T, B));
+			Out = M == L ? FVector2D(-1, 0) : M == R ? FVector2D(1, 0) : M == T ? FVector2D(0, -1) : FVector2D(0, 1);
+		}
+		bool bPlaced = false;
+		for (int32 Try = 0; Try < 2 && !bPlaced; ++Try)
+		{
+			const int32 Row = (Cursor[0] <= Cursor[1]) == (Try == 0) ? 0 : 1;
+			const FVector2D Want = Row == 0 ? FVector2D(0, 1) : FVector2D(0, -1);
+			const float Yaw = FMath::RoundToFloat(FMath::RadiansToDegrees(FMath::Atan2(Want.Y, Want.X) - FMath::Atan2(Out.Y, Out.X)) / 90.f) * 90.f;
+			const FTransform Rot(FRotator(0.f, Yaw, 0.f));
+			const FBox2D Fp = Bounds2D(Rot, D.Bounds); // cm, around the house origin
+			const float Wpx = Fp.GetSize().X / S, Hpx = Fp.GetSize().Y / S;
+			float X = Cursor[Row];
+			if (X < RoadX1 && X + Wpx > RoadX0) X = RoadX1 + 60.f;
+			if (X + Wpx > WW - 150.f) continue;
+			const float Y = Row == 0 ? Edge[0] - Hpx : Edge[1];
+			if (Y < BaseH + 100.f || Y + Hpx > WH - 60.f) continue;
+			// Origin so the rotated footprint's corner lands on (X, Y).
+			const FVector Origin(X * S - Fp.Min.X, Y * S - Fp.Min.Y, 0.f);
+			FGLSPlacedHouse PH;
+			PH.Def = h;
+			PH.T = FTransform(FRotator(0.f, Yaw, 0.f), Origin);
+			PlacedHouses.Add(PH);
+			Cursor[Row] = X + Wpx + Gap;
+			bPlaced = true;
+
+			FGLSRect BR; BR.X = X; BR.Y = Y; BR.W = Wpx; BR.H = Hpx; BR.Kind = 3;
+			Buildings.Add(BR);
+			for (const FBox2D& W : D.Walls2D)
+			{
+				const FBox2D WB = Bounds2D(PH.T, FBox(FVector(W.Min, 0.f), FVector(W.Max, 0.f)));
+				FGLSRect R; R.X = WB.Min.X / S; R.Y = WB.Min.Y / S; R.W = FMath::Max(WB.GetSize().X / S, 4.f); R.H = FMath::Max(WB.GetSize().Y / S, 4.f);
+				R.Ht = 140.f; R.Kind = 2; R.bWall = true; R.bVirtual = true;
+				Solid.Add(R);
+			}
+			for (int32 i = 0; i < D.Spots.Num(); ++i)
+			{
+				const FVector P = PH.T.TransformPosition(D.Spots[i]);
+				const FVector2D Pp(P.X / S, P.Y / S);
+				if (P.Z - Origin.Z > 150.f) continue; // ground floor only (spawns and loot trace from 2 m up)
+				if (i % 3 == 0) InsideSpots.Add(Pp);
+				else LootSpots.Add({Pp, i % 5 == 1 ? FName(TEXT("safe")) : i % 2 ? FName(TEXT("cabinet")) : FName(TEXT("crate"))});
+			}
+			if (h % 3 == 1) EliteSpots.Add(FVector2D((X + Wpx / 2), (Y + Hpx / 2)));
+		}
+		if (!bPlaced) UE_LOG(LogTemp, Warning, TEXT("GLS: no room in the village for %s"), *D.Name);
+	}
+
+	// Street cover: parked cars and barriers, and patrol points along the street.
+	auto Cov = [this](float X, float Y, float W, float H, int32 Kind, float Ht)
+	{
+		FGLSRect R; R.X = X; R.Y = Y; R.W = W; R.H = H; R.Ht = Ht; R.Kind = Kind;
+		Solid.Add(R); Cover.Add(R);
+	};
+	for (const float X : {700.f, 1700.f, 3200.f, 4300.f, 5300.f}) Cov(X, StreetY + 14, 170, 82, EGLSCover::Vehicle, 95);
+	for (const float X : {1200.f, 2900.f, 3800.f, 4800.f}) Cov(X, StreetY + 200, 110, 34, EGLSCover::Barrier, 44);
+	for (const float X : {1000.f, 2400.f, 3600.f, 5000.f}) OutsideSpots.Add(FVector2D(X, StreetY + 130));
+}
+
+void AGLSLevelBuilder::BuildHouses()
+{
+	// One instanced component per mesh across the whole village; parts keep the pack's own collision.
+	TMap<FString, UInstancedStaticMeshComponent*> ByMesh;
+	int32 Missing = 0, Count = 0;
+	for (const FGLSPlacedHouse& PH : PlacedHouses)
+	{
+		for (const FGLSHousePart& Part : HouseDefs[PH.Def].Parts)
+		{
+			UInstancedStaticMeshComponent** Found = ByMesh.Find(Part.Mesh);
+			UInstancedStaticMeshComponent* C = Found ? *Found : nullptr;
+			if (!Found)
+			{
+				UStaticMesh* M = PackMesh(Part.Mesh);
+				if (M)
+				{
+					C = NewObject<UInstancedStaticMeshComponent>(this);
+					C->SetStaticMesh(M);
+					C->SetupAttachment(GetRootComponent());
+					C->SetMobility(EComponentMobility::Movable);
+					C->SetCollisionProfileName(TEXT("BlockAll"));
+					C->SetCanEverAffectNavigation(false);
+					C->RegisterComponent();
+					AddInstanceComponent(C);
+				}
+				else ++Missing;
+				ByMesh.Add(Part.Mesh, C);
+			}
+			if (C) { C->AddInstance(Part.T * PH.T, true); ++Count; }
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("GLS: placed %d houses, %d parts, %d missing meshes"), PlacedHouses.Num(), Count, Missing);
+}
+
+void AGLSLevelBuilder::AddTowerLadder(const FGLSRect& W, const UStaticMeshComponent* Tower)
+{
+	// Ladder up to the watch platform. With the art, its foot and top come from DefaultGame.ini
+	// (in the tower mesh's own frame); with the placeholder box, it climbs the box's south face.
+	const UGLSArtSettings* Art = GetDefault<UGLSArtSettings>();
+	const FVector Center((W.X + W.W / 2) * S, (W.Y + W.H / 2) * S, 0.f);
+	FGLSLadder L;
+	if (Tower && Art->TowerPlatformZ > 0.f)
+	{
+		const FRotator Rot = Tower->GetRelativeRotation();
+		L.Bottom = Center + Rot.RotateVector(FVector(Art->TowerLadderFoot.X, Art->TowerLadderFoot.Y, 0.f));
+		L.Bottom.Z = 0.f;
+		L.TopZ = Art->TowerPlatformZ;
+		L.Exit = Rot.RotateVector(Art->TowerLadderExit.GetSafeNormal2D());
+	}
+	else
+	{
+		L.Bottom = FVector(Center.X, (W.Y + W.H) * S + 30.f, 0.f);
+		L.TopZ = W.Ht * S;
+		L.Exit = FVector(0.f, -1.f, 0.f);
+	}
+	Ladders.Add(L);
 }

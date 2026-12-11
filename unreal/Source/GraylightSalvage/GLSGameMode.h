@@ -58,6 +58,18 @@ public:
 	const TArray<TObjectPtr<AGLSExtractZone>>& GetExtracts() const { return Extracts; }
 	UGLSSaveGame* Save() const;
 	void Persist();
+	/** World Z of the floor under a plan point, searching down from FromZ (cm). Falls back to 0. */
+	float FloorZ(const FVector2D& Plan, float FromZ = 220.f) const;
+
+	// --- Screenshot mode (for checking the world without a person at the keyboard) ---
+	// Launch with -GLSShots="x,y,z,yaw,pitch;..." (plan px, cm above the floor, degrees). The game deploys
+	// with no enemies, takes one screenshot per view into Saved/Screenshots, then quits.
+	TArray<FVector> ShotPos;
+	TArray<FRotator> ShotRot;
+	int32 ShotIndex = -1;
+	float ShotT = 0.f;
+	bool bShotMode = false;
+	void TickShots(float Dt);
 
 	// --- Hideout -----------------------------------------------------------
 	void Deploy();

@@ -20,6 +20,7 @@ struct FGLSInput
 	bool bFire = false;
 	bool bAim = false;
 	bool bSprint = false;
+	bool bJump = false;
 	bool bBlocked = false; // a panel is open: no shooting
 };
 
@@ -115,4 +116,7 @@ private:
 	bool bAim = false;
 	bool bSprint = false;
 	bool bMoving = false;
+	bool bOnLadder = false;
+	/** Climbs a ladder if we're at one; returns true while climbing (normal movement is skipped). */
+	bool UpdateLadder(float Dt, const FGLSInput& In);
 };

@@ -3,6 +3,10 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "UnrealClient.h"
 #include "GameFramework/PlayerController.h"
 #include "GLSCharacter.h"
 #include "GLSData.h"
@@ -48,6 +52,68 @@ void AGLSGameMode::BeginPlay()
 	MenuCam->GetCameraComponent()->bConstrainAspectRatio = false;
 
 	GoHome();
+
+	FString Shots;
+	if (FParse::Value(FCommandLine::Get(), TEXT("GLSShots="), Shots, false))
+	{
+		Shots.TrimQuotesInline();
+		TArray<FString> Views;
+		Shots.ParseIntoArray(Views, TEXT(";"));
+		for (const FString& V : Views)
+		{
+			TArray<FString> F;
+			V.ParseIntoArray(F, TEXT(","));
+			if (F.Num() < 5) continue;
+			ShotPos.Add(FVector(FCString::Atof(*F[0]), FCString::Atof(*F[1]), FCString::Atof(*F[2])));
+			ShotRot.Add(FRotator(FCString::Atof(*F[4]), FCString::Atof(*F[3]), 0.f));
+		}
+		bShotMode = ShotPos.Num() > 0;
+		UE_LOG(LogTemp, Log, TEXT("GLS screenshot mode: %d views"), ShotPos.Num());
+	}
+}
+
+float AGLSGameMode::FloorZ(const FVector2D& Plan, float FromZ) const
+{
+	const FVector Top = ToWorld(Plan.X, Plan.Y, FromZ);
+	FHitResult Hit;
+	FCollisionQueryParams Q(TEXT("GLSFloor"), false);
+	if (GetWorld()->LineTraceSingleByObjectType(Hit, Top, Top - FVector(0, 0, FromZ + 300.f), FCollisionObjectQueryParams(ECC_WorldStatic), Q)) return Hit.ImpactPoint.Z;
+	return 0.f;
+}
+
+void AGLSGameMode::TickShots(float Dt)
+{
+	ShotT += Dt;
+	if (ShotIndex < 0)
+	{
+		if (ShotT < 2.f) return;
+		Deploy();
+		ShotIndex = 0;
+		ShotT = 0.f;
+	}
+	AGLSCharacter* Raider = GetRaider();
+	if (!Raider) return;
+	if (ShotIndex >= ShotPos.Num())
+	{
+		if (ShotT > 3.f) FGenericPlatformMisc::RequestExit(false);
+		return;
+	}
+	const FVector& P = ShotPos[ShotIndex];
+	if (ShotT < .1f)
+	{
+		const FVector2D Plan(P.X, P.Y);
+		const FVector At = ToWorld(Plan.X, Plan.Y, FloorZ(Plan, P.Z + 200.f) + P.Z);
+		Raider->SetActorLocation(At, false, nullptr, ETeleportType::TeleportPhysics);
+		Raider->GetCharacterMovement()->DisableMovement();
+		if (AController* C = Raider->GetController()) C->SetControlRotation(ShotRot[ShotIndex]);
+	}
+	if (ShotT > 2.f)
+	{
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("GLSShot_%02d.png"), ShotIndex), false, false);
+		UE_LOG(LogTemp, Log, TEXT("GLS screenshot %d at %s"), ShotIndex, *P.ToString());
+		++ShotIndex;
+		ShotT = 0.f;
+	}
 }
 
 UGLSSaveGame* AGLSGameMode::Save() const
@@ -73,6 +139,7 @@ void AGLSGameMode::Tick(float Dt)
 	Clock += Dt;
 	BannerT -= Dt;
 
+	if (bShotMode && ShotIndex < 0) { TickShots(Dt); return; }
 	if (Phase != EGLSPhase::Raid && MenuCam)
 	{
 		// Slow fly-over of the zone behind the menus, as in the browser.
@@ -83,6 +150,7 @@ void AGLSGameMode::Tick(float Dt)
 		return;
 	}
 	if (!IsRaidLive()) return;
+	if (bShotMode) { TickShots(Dt); return; }
 
 	TimeLeft -= Dt;
 	if (TimeLeft <= 0.f)
@@ -286,18 +354,20 @@ void AGLSGameMode::Deploy()
 	auto SpawnEnemy = [&](const FVector2D& At, bool bElite, bool bWalker = false)
 	{
 		const FVector2D Jit(FMath::FRandRange(-20.f, 20.f), FMath::FRandRange(-20.f, 20.f));
-		AGLSEnemy* E = GetWorld()->SpawnActor<AGLSEnemy>(AGLSEnemy::StaticClass(), FTransform(ToWorld(At.X + Jit.X, At.Y + Jit.Y, 92.f)), P);
+		const FVector2D EP(At.X + Jit.X, At.Y + Jit.Y);
+		AGLSEnemy* E = GetWorld()->SpawnActor<AGLSEnemy>(AGLSEnemy::StaticClass(), FTransform(ToWorld(EP.X, EP.Y, FloorZ(EP) + 92.f)), P);
 		E->Setup(bElite, bWalker);
 		Enemies.Add(E);
 	};
 	// Outside: 6 scavengers and 4 walkers; walkers are slow, melee only, and drawn in by gunfire.
+	if (bShotMode) { Outside.Reset(); Inside.Reset(); }
 	for (int32 i = 0; i < FMath::Min(10, Outside.Num()); ++i) SpawnEnemy(Outside[i], false, i >= 6);
 	for (int32 i = 0; i < FMath::Min(6, Inside.Num()); ++i) SpawnEnemy(Inside[i], false);
 	TArray<FVector2D> EliteSpots = FarFrom(LevelBuilder->EliteSpots);
-	if (EliteSpots.Num()) SpawnEnemy(EliteSpots[FMath::RandRange(0, EliteSpots.Num() - 1)], true);
+	if (EliteSpots.Num() && !bShotMode) SpawnEnemy(EliteSpots[FMath::RandRange(0, EliteSpots.Num() - 1)], true);
 
 	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(WH / 2 - Sp.Y, WW / 2 - Sp.X));
-	Raider->StartRaid(Eq, Meds, ToWorld(Sp.X, Sp.Y, 95.f), Yaw);
+	Raider->StartRaid(Eq, Meds, ToWorld(Sp.X, Sp.Y, FloorZ(Sp) + 95.f), Yaw);
 
 	TimeLeft = RaidLength;
 	ExtractHoldT = 0.f;
@@ -320,7 +390,7 @@ AGLSLootContainer* AGLSGameMode::SpawnContainer(const FVector2D& Plan, FName Kin
 	FActorSpawnParameters P;
 	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	const FRotator Rot(0.f, Kind == TEXT("body") ? 0.f : FMath::FRand() * 34.f, 0.f);
-	AGLSLootContainer* C = GetWorld()->SpawnActor<AGLSLootContainer>(AGLSLootContainer::StaticClass(), FTransform(Rot, ToWorld(Plan.X, Plan.Y)), P);
+	AGLSLootContainer* C = GetWorld()->SpawnActor<AGLSLootContainer>(AGLSLootContainer::StaticClass(), FTransform(Rot, ToWorld(Plan.X, Plan.Y, FloorZ(Plan))), P);
 	C->Setup(Kind, Items, bOpen);
 	Containers.Add(C);
 	return C;
