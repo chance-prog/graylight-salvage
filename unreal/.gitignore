@@ -1,0 +1,24 @@
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+.idea/
+*.sln
+*.VC.db
+*.opensdf
+*.sdf
+*.suo
+*.xcworkspace
+*.code-workspace
+
+# Licensed Fab art packs are copied in locally, never committed.
+Content/MC_Environment/
+Content/CGrWeaponPackVol/
+Content/Moab/
+Content/Characters/
+Content/QuantumCharacter/
+Content/Urban_Nomad/
+Content/ResidentialHouses/
+# Generated on the PC from the ResidentialHouses pack (paths + transforms of licensed art).
+Data/Houses.json
