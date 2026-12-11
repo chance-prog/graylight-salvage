@@ -41,6 +41,7 @@ public:
 	/** Village houses: wall pieces (falls back to Walls) and a flat roof piece (falls back to a plain slab). */
 	UPROPERTY(config) TArray<FString> HouseWalls;
 	UPROPERTY(config) FString HouseRoof;
+	UPROPERTY(config) FString HouseFloor;
 
 	/** Loot containers. A "Top" piece shares its base's transform (lids authored in place). */
 	UPROPERTY(config) FString Crate;

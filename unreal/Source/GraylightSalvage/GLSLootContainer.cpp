@@ -31,15 +31,24 @@ void AGLSLootContainer::Setup(FName InKind, const TArray<FName>& InItems, bool b
 	for (const FDim& D : Dims)
 	{
 		if (D.K != Kind) continue;
-		const FVector Size(D.X * S, D.Y * S, D.Z * S);
+		FVector Size(D.X * S, D.Y * S, D.Z * S);
 		const bool bSolid = Kind != TEXT("pile");
-		UStaticMeshComponent* Box = AddPart(this, GetRootComponent(), CubeMesh(), FVector(0, 0, Size.Z / 2), Size, D.C, bSolid);
 
 		// Art-pack version: the cube stays as the collision box, hidden under the pack mesh.
 		const UGLSArtSettings* Art = GetDefault<UGLSArtSettings>();
 		const FString& Path = Kind == TEXT("crate") ? Art->Crate : Kind == TEXT("cabinet") ? Art->Cabinet : Kind == TEXT("safe") ? Art->Safe : Art->Pile;
 		const FString& TopPath = Kind == TEXT("crate") ? Art->CrateTop : Kind == TEXT("safe") ? Art->SafeTop : FString();
-		if (UStaticMeshComponent* Base = AddFitted(this, GetRootComponent(), PackMesh(Path), FVector::ZeroVector, Size))
+		UStaticMesh* BaseMesh = PackMesh(Path);
+		if (BaseMesh)
+		{
+			// Keep the mesh's real proportions. Real size when it's a sensible container size;
+			// tiny props (ammo cases, cartridge boxes) are scaled up evenly to the plan's box.
+			const FVector Ext = BaseMesh->GetBoundingBox().GetSize().ComponentMax(FVector(1.0));
+			if (Ext.GetMax() >= 50.0) Size = Ext;
+			else Size = Ext * FMath::Min3(Size.X / Ext.X, Size.Y / Ext.Y, Size.Z / Ext.Z);
+		}
+		UStaticMeshComponent* Box = AddPart(this, GetRootComponent(), CubeMesh(), FVector(0, 0, Size.Z / 2), Size, D.C, bSolid);
+		if (UStaticMeshComponent* Base = AddFitted(this, GetRootComponent(), BaseMesh, FVector::ZeroVector, Size))
 		{
 			Box->SetVisibility(false);
 			if (UStaticMesh* Top = PackMesh(TopPath))

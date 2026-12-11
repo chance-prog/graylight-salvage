@@ -122,7 +122,8 @@ void AGLSLevelBuilder::GenPlan()
 	Cov(WW - P - PT, P, PT, 2800 - P, EGLSCover::Hesco, PH);                  // east, north of the road gap
 	Cov(WW - P - PT, 3000, PT, BaseH - P - 3000, EGLSCover::Hesco, PH);          // east, south of the road gap
 	// Watchtowers on the corners.
-	for (const FVector2D& T : {FVector2D(120, 400), FVector2D(4620, 400), FVector2D(120, BaseH - 180), FVector2D(4620, BaseH - 180)})
+	// The tower is 7.3 m square and 17 m tall, so it stands inside the wall, clear of the runway.
+	for (const FVector2D& T : {FVector2D(240, 960), FVector2D(4560, 960), FVector2D(240, BaseH - 240), FVector2D(4560, BaseH - 240)})
 	{
 		Cov(T.X - 35, T.Y - 35, 70, 70, EGLSCover::Tower, 330);
 	}
@@ -170,14 +171,12 @@ void AGLSLevelBuilder::GenPlan()
 	Outside(3900, 1250);
 
 	// --- Tent city (east, between the depot and the cross road) --------------------------------
+	// Tents are 8 x 8 m, so one row of four fits between the depot and the cross road.
 	for (int32 c = 0; c < 4; ++c)
 	{
-		for (int32 r = 0; r < 2; ++r)
-		{
-			const float X = 3300 + c * 340, Y = 1340 + r * 220;
-			Cov(X, Y, 200, 120, EGLSCover::Tent, 110);
-			Loot(X + 100, Y + 145, TEXT("crate"));
-		}
+		const float X = 3220 + c * 380, Y = 1360;
+		Cov(X, Y, 200, 120, EGLSCover::Tent, 110);
+		Loot(X + 100, Y + 250, TEXT("crate"));
 	}
 	Outside(3600, 1600); Outside(4300, 1460);
 
@@ -189,7 +188,7 @@ void AGLSLevelBuilder::GenPlan()
 	Loot(1690, 2000, TEXT("cabinet"));
 	Inside(1780, 2150); Inside(2040, 2150);
 	EliteSpots.Add(FVector2D(1780, 2150));
-	Cov(2220, 2000, 70, 70, EGLSCover::Tower, 360); // comms mast
+	Cov(2190, 2000, 100, 100, EGLSCover::Container, 115); // comms container beside the HQ
 	Cov(1700, 1900, 100, 36, EGLSCover::Sandbag, 46);
 	Cov(2000, 1900, 100, 36, EGLSCover::Sandbag, 46);
 	Outside(1900, 2450);
@@ -395,9 +394,11 @@ void AGLSLevelBuilder::BuildGeometry()
 	for (const FGLSRect& R : Roads) Box(R.X, R.Y, R.W, R.H, 0.f, 1.f, FLinearColor(0.16f, 0.15f, 0.13f), false);
 	// Runway centerline dashes.
 	for (float X = 100.f; X < WW - 100.f; X += 260.f) Box(X, 211.f, 130.f, 8.f, 0.f, 1.5f, FLinearColor(0.7f, 0.65f, 0.5f), false);
-	UStaticMesh* FloorMesh = PackMesh(Art->BuildingFloor);
+	UStaticMesh* BaseFloorMesh = PackMesh(Art->BuildingFloor);
+	UStaticMesh* HouseFloorMesh = PackMesh(Art->HouseFloor);
 	for (const FGLSRect& B : Buildings)
 	{
+		UStaticMesh* FloorMesh = (B.Kind == 2 && HouseFloorMesh) ? HouseFloorMesh : BaseFloorMesh;
 		if (!FloorMesh)
 		{
 			Box(B.X, B.Y, B.W, B.H, 0.f, 2.f, FLinearColor(0.045f, 0.043f, 0.035f), false);
@@ -405,8 +406,10 @@ void AGLSLevelBuilder::BuildGeometry()
 		}
 		// Tile the floor so textures keep their scale.
 		const float WCm = B.W * S, HCm = B.H * S;
-		const int32 NX = FMath::Max(1, FMath::RoundToInt(WCm / Art->FloorTileSize));
-		const int32 NY = FMath::Max(1, FMath::RoundToInt(HCm / Art->FloorTileSize));
+		const FVector FExt = FloorMesh->GetBoundingBox().GetSize();
+		const float Tile = FMath::Max3(FExt.X, FExt.Y, 50.0);
+		const int32 NX = FMath::Max(1, FMath::RoundToInt(WCm / Tile));
+		const int32 NY = FMath::Max(1, FMath::RoundToInt(HCm / Tile));
 		for (int32 i = 0; i < NX; ++i)
 		{
 			for (int32 j = 0; j < NY; ++j)
@@ -463,7 +466,12 @@ void AGLSLevelBuilder::BuildGeometry()
 		const bool bAlongX = W.W >= W.H;
 		const float LenCm = (bAlongX ? W.W : W.H) * S;
 		const float ThickCm = (bAlongX ? W.H : W.W) * S;
-		const int32 N = FMath::Max(1, FMath::RoundToInt(LenCm / Art->WallSegmentLength));
+		// Pieces at the wall mesh's own length, so windows and doors in the art keep their shape.
+		const FVector WExt = PackMesh(WallList, 0)->GetBoundingBox().GetSize();
+		const float Seg = FMath::Max3(WExt.X, WExt.Y, 50.0);
+		const int32 N = FMath::Max(1, FMath::RoundToInt(LenCm / Seg));
+		// Keep the wall art's own thickness (never thicker than the collision box).
+		const float VisThick = FMath::Clamp((float)FMath::Min(WExt.X, WExt.Y), 2.f, ThickCm);
 		bool bAny = false;
 		for (int32 i = 0; i < N; ++i)
 		{
@@ -471,7 +479,7 @@ void AGLSLevelBuilder::BuildGeometry()
 			const FVector Center = bAlongX
 				? FVector(W.X * S + Along, (W.Y + W.H / 2) * S, 0.f)
 				: FVector((W.X + W.W / 2) * S, W.Y * S + Along, 0.f);
-			const FVector Size = bAlongX ? FVector(LenCm / N, ThickCm, W.Ht * S) : FVector(ThickCm, LenCm / N, W.Ht * S);
+			const FVector Size = bAlongX ? FVector(LenCm / N, VisThick, W.Ht * S) : FVector(VisThick, LenCm / N, W.Ht * S);
 			bAny |= AddFitted(this, Root, PackMesh(WallList, Pick + i), Center, Size) != nullptr;
 		}
 		if (bAny) Col->SetVisibility(false);
@@ -487,9 +495,21 @@ void AGLSLevelBuilder::BuildGeometry()
 		{
 			if (B.Kind != 2) continue;
 			UStaticMeshComponent* Slab = Box(B.X - 6, B.Y - 6, B.W + 12, B.H + 12, RoofZ, 20.f, FLinearColor(0.12f, 0.1f, 0.08f), true);
-			if (RoofMesh && AddFitted(this, Root, RoofMesh, FVector((B.X + B.W / 2) * S, (B.Y + B.H / 2) * S, RoofZ), FVector((B.W + 12) * S, (B.H + 12) * S, 20.f)))
+			if (RoofMesh)
 			{
-				Slab->SetVisibility(false);
+				// A flat roof tiled from the roof piece at its own size; the ceiling side is the slab.
+				const FVector RExt = RoofMesh->GetBoundingBox().GetSize();
+				const float WCm = (B.W + 12) * S, HCm = (B.H + 12) * S;
+				const int32 NX = FMath::Max(1, FMath::RoundToInt(WCm / FMath::Max(RExt.X, 50.0)));
+				const int32 NY = FMath::Max(1, FMath::RoundToInt(HCm / FMath::Max(RExt.Y, 50.0)));
+				for (int32 i = 0; i < NX; ++i)
+				{
+					for (int32 j = 0; j < NY; ++j)
+					{
+						AddFitted(this, Root, RoofMesh, FVector((B.X - 6) * S + (i + .5f) * WCm / NX, (B.Y - 6) * S + (j + .5f) * HCm / NY, RoofZ + 20.f),
+							FVector(WCm / NX, HCm / NY, FMath::Max(RExt.Z, 2.0)));
+					}
+				}
 			}
 			UPointLightComponent* L = NewObject<UPointLightComponent>(this);
 			L->SetupAttachment(Root);
