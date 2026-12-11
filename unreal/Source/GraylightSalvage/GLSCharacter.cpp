@@ -114,10 +114,10 @@ void AGLSCharacter::StartRaid(FName InGun, const TArray<FName>& Meds, const FVec
 {
 	const FGunDef* G = Gun(InGun);
 	GunId = G->Id;
-	Mag = G->Mag;
+	Bag = Meds;
+	Mag = MagSize();
 	Reserve = G->Mag * 4;
 	Hp = 100.f;
-	Bag = Meds;
 	Kills = 0;
 	ReloadT = HealT = Cooldown = Recoil = KickBack = HurtT = HitMarkerT = FlashT = 0.f;
 	bTriggerUsed = bAim = bSprint = bMoving = false;
@@ -160,7 +160,29 @@ void AGLSCharacter::StopRaid()
 float AGLSCharacter::CurrentSpread() const
 {
 	const FGunDef* G = Gun(GunId);
-	return G->Spread * (bAim ? .3f : bMoving ? 1.6f : 1.f);
+	const float AimMul = HasItem(TEXT("optic")) ? .18f : .3f;
+	return G->Spread * (bAim ? AimMul : bMoving ? 1.6f : 1.f);
+}
+
+int32 AGLSCharacter::MagSize() const
+{
+	const int32 Base = Gun(GunId)->Mag;
+	return HasItem(TEXT("drum")) ? FMath::RoundToInt(Base * 1.6f) : Base;
+}
+
+uint8 AGLSCharacter::CurrentAttachMask() const
+{
+	return (HasItem(TEXT("optic")) ? 1 : 0) | (HasItem(TEXT("supp")) ? 2 : 0) | (HasItem(TEXT("drum")) ? 4 : 0) | (HasItem(TEXT("light")) ? 8 : 0);
+}
+
+FName AGLSCharacter::MuzzleSocketName() const
+{
+	if (!GunArt) return NAME_None;
+	if (HasItem(TEXT("supp")) && !GunArt->SuppressedMuzzleSocket.IsNone() && GunMesh->DoesSocketExist(GunArt->SuppressedMuzzleSocket))
+	{
+		return GunArt->SuppressedMuzzleSocket;
+	}
+	return GunArt->MuzzleSocket;
 }
 
 void AGLSCharacter::Message(const FString& Text, float Seconds)
@@ -210,7 +232,7 @@ void AGLSCharacter::TickRaid(float Dt, const FGLSInput& In)
 		ReloadT -= Dt;
 		if (ReloadT <= 0.f)
 		{
-			const int32 N = FMath::Min(G->Mag - Mag, Reserve);
+			const int32 N = FMath::Min(MagSize() - Mag, Reserve);
 			Mag += N;
 			Reserve -= N;
 		}
@@ -242,6 +264,23 @@ void AGLSCharacter::TickRaid(float Dt, const FGLSInput& In)
 	}
 
 	Torch->SetVisibility(bTorchOn && HasLight());
+
+	// Picking up or dropping an attachment refits the gun (a drum magazine swaps the gun body).
+	if (bUseArms && CurrentAttachMask() != AttachMask)
+	{
+		const bool bDrumChanged = ((CurrentAttachMask() ^ AttachMask) & 4) != 0;
+		if (bDrumChanged)
+		{
+			bUseArms = SetupArms();
+			if (bUseArms && GunArt) ActionT = PlayArms(GunArt->Equip, false);
+		}
+		else
+		{
+			AttachMask = CurrentAttachMask();
+			AdsLift = GLSAttachGunParts(this, GunMesh, GunId, [this](FName Id) { return HasItem(Id); }, GunParts);
+		}
+		Mag = FMath::Min(Mag, MagSize());
+	}
 
 	// Aim zoom.
 	const float TargetFov = bAim ? BaseFov * G->ZoomFov / 75.f : BaseFov;
@@ -277,13 +316,15 @@ void AGLSCharacter::Fire()
 	{
 		ActionT = PlayArms(GunArt->Fire, false);
 		PlayGun(GunArt->GunFire);
+		const bool bSupp = HasItem(TEXT("supp"));
 		if (USoundBase* Snd = LoadArt<USoundBase>(GunArt->ShotSound))
 		{
-			UGameplayStatics::PlaySound2D(this, Snd);
+			UGameplayStatics::PlaySound2D(this, Snd, bSupp ? .35f : 1.f, bSupp ? .8f : 1.f);
 		}
-		if (UParticleSystem* MuzzleFX = LoadArt<UParticleSystem>(GunArt->MuzzleFlash))
+		UParticleSystem* MuzzleFX = LoadArt<UParticleSystem>(GunArt->MuzzleFlash);
+		if (MuzzleFX && !bSupp)
 		{
-			UGameplayStatics::SpawnEmitterAttached(MuzzleFX, GunMesh, GunArt->MuzzleSocket);
+			UGameplayStatics::SpawnEmitterAttached(MuzzleFX, GunMesh, MuzzleSocketName());
 		}
 	}
 
@@ -319,7 +360,7 @@ void AGLSCharacter::Fire()
 	}
 	KickBack = 2.5f;
 
-	if (AGLSGameMode* M = GM()) M->OnGunshot(GetActorLocation());
+	if (AGLSGameMode* M = GM()) M->OnGunshot(GetActorLocation(), HasItem(TEXT("supp")) ? 260.f : 620.f);
 }
 
 void AGLSCharacter::ToggleTorch()
@@ -332,7 +373,7 @@ void AGLSCharacter::ToggleTorch()
 void AGLSCharacter::Reload()
 {
 	const FGunDef* G = Gun(GunId);
-	if (ReloadT > 0.f || Mag >= G->Mag || Reserve <= 0 || HealT > 0.f) return;
+	if (ReloadT > 0.f || Mag >= MagSize() || Reserve <= 0 || HealT > 0.f) return;
 	ReloadT = G->Reload;
 	if (bUseArms && GunArt)
 	{
@@ -435,7 +476,7 @@ void AGLSCharacter::UpdateViewModel(float Dt)
 
 	// Pack arms: same procedural offsets, on top of the hip/ADS placement.
 	const UGLSWeaponArt* Art = GetDefault<UGLSWeaponArt>();
-	const FVector Ads = GunArt && !GunArt->AdsOffset.IsZero() ? GunArt->AdsOffset : Art->ArmsOffset;
+	const FVector Ads = (GunArt && !GunArt->AdsOffset.IsZero() ? GunArt->AdsOffset : Art->ArmsOffset) - FVector(0.f, 0.f, AdsLift);
 	FVector ArmsPos = FMath::Lerp(Art->ArmsOffset, Ads, AimAlpha);
 	ArmsPos += FVector(-KickBack * 1.2f, BobY * 2.f, (BobZ - HealDip) * 2.f);
 	Arms->SetRelativeLocation(ArmsPos);
@@ -461,7 +502,8 @@ bool AGLSCharacter::SetupArms()
 	GunArt = Art->bUseWeaponArt ? Art->Find(GunId) : nullptr;
 	if (!GunArt) return false;
 	USkeletalMesh* ArmsAsset = LoadArt<USkeletalMesh>(Art->ArmsMesh);
-	USkeletalMesh* GunAsset = LoadArt<USkeletalMesh>(GunArt->GunMesh);
+	USkeletalMesh* GunAsset = HasItem(TEXT("drum")) && !GunArt->DrumGunMesh.IsEmpty() ? LoadArt<USkeletalMesh>(GunArt->DrumGunMesh) : nullptr;
+	if (!GunAsset) GunAsset = LoadArt<USkeletalMesh>(GunArt->GunMesh);
 	UAnimationAsset* Idle = LoadArt<UAnimationAsset>(GunArt->Idle);
 	if (!ArmsAsset || !GunAsset || !Idle)
 	{
@@ -477,6 +519,8 @@ bool AGLSCharacter::SetupArms()
 	GunMesh->AttachToComponent(Arms, FAttachmentTransformRules::SnapToTargetNotIncludingScale, GunArt->HandSocket);
 	GunMesh->SetRelativeLocationAndRotation(GunArt->GunOffset, GunArt->GunRotation);
 	GunMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	AttachMask = CurrentAttachMask();
+	AdsLift = GLSAttachGunParts(this, GunMesh, GunId, [this](FName Id) { return HasItem(Id); }, GunParts);
 	Arms->SetVisibility(true, true);
 	CurrentLoop.Reset();
 
@@ -525,9 +569,9 @@ void AGLSCharacter::PlayGun(const FString& Path, float DesiredLength)
 
 FVector AGLSCharacter::MuzzleLocation() const
 {
-	if (bUseArms && GunArt && GunMesh->DoesSocketExist(GunArt->MuzzleSocket))
+	if (bUseArms && GunArt && GunMesh->DoesSocketExist(MuzzleSocketName()))
 	{
-		return GunMesh->GetSocketLocation(GunArt->MuzzleSocket);
+		return GunMesh->GetSocketLocation(MuzzleSocketName());
 	}
 	const float L = Gun(GunId)->Length * 1.3f;
 	return ViewModel->GetComponentTransform().TransformPosition(FVector(L - 2.f, 0.f, 1.f));

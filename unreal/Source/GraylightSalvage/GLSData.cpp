@@ -19,7 +19,10 @@ namespace GLS
 			{TEXT("batt"),   TEXT("Battery cell"),     1,   95,  0, 0.f,  0, false},
 			{TEXT("fuel"),   TEXT("Fuel canister"),    1,  130,  0, 0.f,  0, false},
 			{TEXT("filt"),   TEXT("Filter cartridge"), 1,  115,  0, 0.f,  0, false},
-			{TEXT("light"),  TEXT("Weapon light"),     1,  180,  0, 0.f,  0, false}, // gun attachment, see IsAttachment
+			{TEXT("light"),  TEXT("Weapon light"),     1,  180,  0, 0.f,  0, false}, // gun attachments, see IsAttachment
+			{TEXT("optic"),  TEXT("Red dot sight"),    2,  300,  0, 0.f,  0, false},
+			{TEXT("supp"),   TEXT("Suppressor"),       2,  360,  0, 0.f,  0, false},
+			{TEXT("drum"),   TEXT("Drum magazine"),    2,  340,  0, 0.f,  0, false},
 			{TEXT("board"),  TEXT("Circuit board"),    2,  210,  0, 0.f,  0, false},
 			{TEXT("radio"),  TEXT("Field radio"),      2,  320,  0, 0.f,  0, false},
 			{TEXT("scope"),  TEXT("Optical scope"),    2,  380,  0, 0.f,  0, false},
@@ -117,7 +120,7 @@ namespace GLS
 
 	bool IsAttachment(FName Id)
 	{
-		return Id == TEXT("light");
+		return Id == TEXT("light") || Id == TEXT("optic") || Id == TEXT("supp") || Id == TEXT("drum");
 	}
 
 	int32 ValueOf(const TArray<FName>& Ids)

@@ -332,7 +332,7 @@ TSharedRef<SWidget> AGLSPlayerController::BuildHideout()
 	for (FName M : Meds) MedNames.Add(ItemName(M));
 	Right->AddSlot().AutoHeight().Padding(0.f, 8.f)
 	[
-		Txt(Meds.Num() ? TEXT("Bringing ") + FString::Join(MedNames, TEXT(", ")) + TEXT(" from your stash.") : TEXT("No meds in stash. Buy some below. Weapon lights you find go on your gun automatically."), 11, ColMuted, false, true)
+		Txt(Meds.Num() ? TEXT("Bringing ") + FString::Join(MedNames, TEXT(", ")) + TEXT(" from your stash.") : TEXT("No meds in stash. Buy some below. Attachments you find (lights, red dots, suppressors, drum mags) go on your gun automatically."), 11, ColMuted, false, true)
 	];
 	Right->AddSlot().AutoHeight().Padding(0.f, 4.f, 0.f, 14.f)
 	[

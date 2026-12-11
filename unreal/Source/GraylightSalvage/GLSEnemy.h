@@ -43,6 +43,7 @@ public:
 	UPROPERTY() TObjectPtr<USkeletalMeshComponent> Driver;
 	UPROPERTY() TObjectPtr<USkeletalMeshComponent> Visual;
 	UPROPERTY() TObjectPtr<UPrimitiveComponent> GunProp;
+	UPROPERTY() TArray<TObjectPtr<class UStaticMeshComponent>> GunParts;
 
 	FName GunId;
 	bool bElite = false;

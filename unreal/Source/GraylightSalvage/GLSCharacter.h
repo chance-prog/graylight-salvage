@@ -40,6 +40,9 @@ public:
 	void Reload();
 	void ToggleTorch();
 	bool HasLight() const { return Bag.Contains(TEXT("light")); }
+	/** Gun attachments work while they're in the backpack: optic (tighter aim), supp (quiet), drum (bigger mag), light. */
+	bool HasItem(FName Id) const { return Bag.Contains(Id); }
+	int32 MagSize() const;
 	bool bTorchOn = true;
 
 	// Lighting tuning, editable in DefaultGame.ini under [/Script/GraylightSalvage.GLSCharacter].
@@ -91,6 +94,12 @@ private:
 	FVector MuzzleLocation() const;
 
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> ViewModelParts;
+	/** Barrel, handguard and attachment meshes on the pack gun. */
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> GunParts;
+	uint8 AttachMask = 0;
+	uint8 CurrentAttachMask() const;
+	FName MuzzleSocketName() const;
+	float AdsLift = 0.f;
 
 	int32 HealAmount = 0;
 	float Cooldown = 0.f;

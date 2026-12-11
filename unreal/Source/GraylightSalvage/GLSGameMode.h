@@ -83,7 +83,7 @@ public:
 	void UseItem(int32 BagIndex);
 
 	void OnEnemyKilled(AGLSEnemy* Enemy);
-	void OnGunshot(const FVector& Where);
+	void OnGunshot(const FVector& Where, float Radius = 620.f);
 
 private:
 	AGLSLootContainer* SpawnContainer(const FVector2D& Plan, FName Kind, const TArray<FName>& Items, bool bOpen);

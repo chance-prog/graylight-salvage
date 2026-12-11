@@ -158,7 +158,10 @@ TArray<FName> AGLSGameMode::MedsToBring() const
 				if (Id == M && Out.Num() < 3) Out.Add(M);
 			}
 		}
-		if (Sv->Stash.Contains(TEXT("light"))) Out.Add(TEXT("light"));
+		for (FName A : {FName(TEXT("light")), FName(TEXT("optic")), FName(TEXT("supp")), FName(TEXT("drum"))})
+		{
+			if (Sv->Stash.Contains(A)) Out.Add(A);
+		}
 	}
 	return Out;
 }
@@ -243,8 +246,11 @@ void AGLSGameMode::Deploy()
 	{
 		while (Meds.Num() < 3 && Sv->Stash.Contains(M)) { Sv->Stash.RemoveSingle(M); Meds.Add(M); }
 	}
-	// A weapon light in the stash goes on your gun.
-	if (Sv->Stash.Contains(TEXT("light"))) { Sv->Stash.RemoveSingle(TEXT("light")); Meds.Add(TEXT("light")); }
+	// Attachments in the stash (light, red dot, suppressor, drum mag) go on your gun.
+	for (FName A : {FName(TEXT("light")), FName(TEXT("optic")), FName(TEXT("supp")), FName(TEXT("drum"))})
+	{
+		if (Sv->Stash.Contains(A)) { Sv->Stash.RemoveSingle(A); Meds.Add(A); }
+	}
 	Brought = Meds;
 	if (Eq != Pistol) Brought.Insert(Eq, 0);
 	Persist();
@@ -508,11 +514,11 @@ void AGLSGameMode::OnEnemyKilled(AGLSEnemy* Enemy)
 	SpawnContainer(ToPlan(Enemy->GetActorLocation()), TEXT("body"), Drop, false);
 }
 
-void AGLSGameMode::OnGunshot(const FVector& Where)
+void AGLSGameMode::OnGunshot(const FVector& Where, float Radius)
 {
 	const FVector2D At = ToPlan(Where);
 	for (AGLSEnemy* E : Enemies)
 	{
-		if (E && FVector2D::Distance(ToPlan(E->GetActorLocation()), At) < 620.f) E->Alert(At);
+		if (E && FVector2D::Distance(ToPlan(E->GetActorLocation()), At) < Radius) E->Alert(At);
 	}
 }

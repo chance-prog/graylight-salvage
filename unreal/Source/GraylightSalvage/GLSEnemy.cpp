@@ -142,11 +142,12 @@ bool AGLSEnemy::SetupArt()
 		// The enemy carries the same gun model the player gets for its gun type (long guns only,
 		// since the body uses rifle animations); pistols and anything missing use SoldierGun.
 		FString GunPath = Art->SoldierGun;
+		FName PartsGun = TEXT("rifle"); // SoldierGun is the rifle body
 		if (GunId != FName(TEXT("pistol")))
 		{
 			if (const FGLSGunArt* GA = GetDefault<UGLSWeaponArt>()->Find(GunId))
 			{
-				if (!GA->GunMesh.IsEmpty()) GunPath = GA->GunMesh;
+				if (!GA->GunMesh.IsEmpty()) { GunPath = GA->GunMesh; PartsGun = GunId; }
 			}
 		}
 		if (USkeletalMesh* SK = LoadEnemyArt<USkeletalMesh>(GunPath))
@@ -172,6 +173,16 @@ bool AGLSEnemy::SetupArt()
 			GunProp->SetHiddenInGame(false);
 			GunProp->RegisterComponent();
 			AddInstanceComponent(GunProp);
+			// Barrel and handguard complete the gun; the elite and some scavengers also run a red dot or a light.
+			if (USkeletalMeshComponent* GunSk = Cast<USkeletalMeshComponent>(GunProp))
+			{
+				const bool bOptic = bElite || FMath::FRand() < .3f;
+				const bool bLight = bElite || FMath::FRand() < .2f;
+				GLSAttachGunParts(this, GunSk, PartsGun, [bOptic, bLight](FName Id)
+				{
+					return (Id == TEXT("optic") && bOptic) || (Id == TEXT("light") && bLight);
+				}, GunParts);
+			}
 			UE_LOG(LogTemp, Log, TEXT("GLS enemy gun %s on %s socket %s: %s"), *GunPath, *GetNameSafe(Visual->GetSkeletalMeshAsset()),
 				*Art->GunSocket.ToString(), Visual->DoesSocketExist(Art->GunSocket) ? TEXT("ok") : TEXT("MISSING"));
 		}
