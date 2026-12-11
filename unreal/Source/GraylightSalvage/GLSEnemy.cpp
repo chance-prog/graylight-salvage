@@ -139,25 +139,45 @@ bool AGLSEnemy::SetupArt()
 
 	if (!bWalker)
 	{
-		if (UStaticMesh* SM = LoadEnemyArt<UStaticMesh>(Art->SoldierGun))
+		// The enemy carries the same gun model the player gets for its gun type (long guns only,
+		// since the body uses rifle animations); pistols and anything missing use SoldierGun.
+		FString GunPath = Art->SoldierGun;
+		if (GunId != FName(TEXT("pistol")))
+		{
+			if (const FGLSGunArt* GA = GetDefault<UGLSWeaponArt>()->Find(GunId))
+			{
+				if (!GA->GunMesh.IsEmpty()) GunPath = GA->GunMesh;
+			}
+		}
+		if (USkeletalMesh* SK = LoadEnemyArt<USkeletalMesh>(GunPath))
+		{
+			USkeletalMeshComponent* G = NewObject<USkeletalMeshComponent>(this);
+			G->SetSkeletalMeshAsset(SK);
+			G->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			GunProp = G;
+		}
+		else if (UStaticMesh* SM = LoadEnemyArt<UStaticMesh>(GunPath))
 		{
 			UStaticMeshComponent* G = NewObject<UStaticMeshComponent>(this);
 			G->SetStaticMesh(SM);
 			GunProp = G;
 		}
-		else if (USkeletalMesh* SK = LoadEnemyArt<USkeletalMesh>(Art->SoldierGun))
-		{
-			USkeletalMeshComponent* G = NewObject<USkeletalMeshComponent>(this);
-			G->SetSkeletalMeshAsset(SK);
-			GunProp = G;
-		}
 		if (GunProp)
 		{
-			GunProp->SetupAttachment(Driver, Art->GunSocket);
+			// Attach to the visible body's hand (it follows the driver's pose), not the hidden driver.
+			GunProp->SetupAttachment(Visual, Art->GunSocket);
 			GunProp->SetRelativeLocationAndRotation(Art->GunOffset, Art->GunRotation);
 			GunProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			GunProp->SetVisibility(true);
+			GunProp->SetHiddenInGame(false);
 			GunProp->RegisterComponent();
 			AddInstanceComponent(GunProp);
+			UE_LOG(LogTemp, Log, TEXT("GLS enemy gun %s on %s socket %s: %s"), *GunPath, *GetNameSafe(Visual->GetSkeletalMeshAsset()),
+				*Art->GunSocket.ToString(), Visual->DoesSocketExist(Art->GunSocket) ? TEXT("ok") : TEXT("MISSING"));
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("GLS enemy gun failed to load: %s"), *GunPath);
 		}
 	}
 
